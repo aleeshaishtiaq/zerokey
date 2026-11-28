@@ -70,6 +70,17 @@ training data.
 
 ## Log
 
+### 2026-11-28 (night) — Aleesha
+- Extension 1.6.2: after a reload or update, a portal tab that was already
+  open kept the old script ("Extension context invalidated"), so nothing was
+  sent until the tab was closed and opened again. The extension now refreshes
+  open portal tabs on install/update/reload, and an old page stops with
+  "NOT COLLECTING: ZeroKey was updated or reloaded. Refresh this page to
+  continue." instead of failing silently.
+- Tests: `tests/test_extension_reload.py` (+ `extension_reload_harness.js`).
+- After pulling: reload the extension once; portal tabs refresh by
+  themselves; sign in again on the portal if asked.
+
 ### 2026-11-28 (morning) — Areeba
 - Bug in 1.6.0: on the hosted portal the extension also injects the content
   script through a dynamic registration (`registerHostedPortalScript`), whose

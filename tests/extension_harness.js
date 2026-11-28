@@ -15,7 +15,7 @@ const sandbox = {
   window: { location: { origin: 'http://test.invalid' }, addEventListener() {} },
   document: { getElementById: () => null, documentElement: null, readyState: 'complete', addEventListener() {} },
   sessionStorage: { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
-  chrome: { runtime: { sendMessage: (message) => { payload = message.payload; return Promise.resolve({ ok: true }); } } },
+  chrome: { runtime: { id: 'test-extension', sendMessage: (message) => { payload = message.payload; return Promise.resolve({ ok: true }); } } },
   MutationObserver: class { observe() {} disconnect() {} },
 };
 vm.createContext(sandbox);

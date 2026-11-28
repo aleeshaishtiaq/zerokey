@@ -189,12 +189,25 @@ async function registerHostedPortalScript() {
   ]);
 }
 
+// Open portal tabs keep the script of the previous extension version, which
+// can no longer reach this one, so nothing would be collected until the user
+// refreshes. Refresh them right after an install, update or reload.
+async function refreshOpenPortalTabs() {
+  const tabs = await chrome.tabs.query({
+    url: [...ALLOWED_PORTAL_ORIGINS].filter(Boolean).map((origin) => `${origin}/*`),
+  });
+  await Promise.all(tabs.map((tab) => chrome.tabs.reload(tab.id)));
+  return tabs.length;
+}
+
 // A registration from an older extension version keeps its old file list, so
 // it is renewed whenever the extension is installed, updated or reloaded.
 chrome.runtime.onInstalled.addListener(() => {
   chrome.scripting.getRegisteredContentScripts({ ids: ['zerokey-hosted-portal'] }).then(
     (registered) => (registered.length ? registerHostedPortalScript() : undefined),
-  ).catch((error) => console.error('Unable to renew the hosted portal script.', error));
+  ).catch((error) => console.error('Unable to renew the hosted portal script.', error))
+    .finally(() => refreshOpenPortalTabs()
+      .catch((error) => console.error('Unable to refresh open portal tabs.', error)));
 });
 
 async function unregisterHostedPortalScript() {

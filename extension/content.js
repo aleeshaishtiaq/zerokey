@@ -23,7 +23,45 @@ let statusElement = null;
 let collectorStatusObserver = null;
 let collectorInterval = null;
 
+// After the extension is reloaded or updated, a page that is still open keeps
+// the old script, which can no longer reach the extension ("Extension context
+// invalidated"). Stop cleanly and tell the user to refresh instead of failing
+// silently.
+const EXTENSION_RELOADED_STATUS =
+  'NOT COLLECTING: ZeroKey was updated or reloaded. Refresh this page to continue.';
+
+let extensionReloaded = false;
+
+function extensionIsAvailable() {
+  try {
+    return Boolean(chrome.runtime?.id);
+  } catch {
+    return false;
+  }
+}
+
+function sendToExtension(message) {
+  if (!extensionIsAvailable()) {
+    extensionReloaded = true;
+    stopCollector();
+    setCollectorStatus(EXTENSION_RELOADED_STATUS);
+    return Promise.reject(new Error('The ZeroKey extension was reloaded.'));
+  }
+  try {
+    return chrome.runtime.sendMessage(message);
+  } catch (error) {
+    extensionReloaded = true;
+    stopCollector();
+    setCollectorStatus(EXTENSION_RELOADED_STATUS);
+    return Promise.reject(error);
+  }
+}
+
 function setCollectorStatus(message) {
+  // Once the extension is gone, keep the refresh hint instead of later errors.
+  if (extensionReloaded && message !== EXTENSION_RELOADED_STATUS) {
+    return;
+  }
   if (collectorStatus === message) {
     return;
   }
@@ -456,7 +494,7 @@ function sendWindowFeatures() {
   };
 
   setCollectorStatus('Activity captured. Sending feature summary...');
-  chrome.runtime.sendMessage({ type: 'telemetry-window', payload }).then(
+  sendToExtension({ type: 'telemetry-window', payload }).then(
     (response) => {
       if (response?.ok) {
         if (response.public_ip_status === 'lookup_failed') {
@@ -531,7 +569,7 @@ window.addEventListener('message', (event) => {
   }
 
   if (message.type === 'telemetry-auth') {
-    chrome.runtime.sendMessage({
+    sendToExtension({
       type: 'portal-auth',
       access_token: message.accessToken,
       expires_at: message.expiresAt,
@@ -551,7 +589,7 @@ window.addEventListener('message', (event) => {
     );
   } else if (message.type === 'telemetry-revoke') {
     stopCollector();
-    chrome.runtime.sendMessage({ type: 'portal-consent', consent: false }).then(
+    sendToExtension({ type: 'portal-consent', consent: false }).then(
       (response) => {
         if (!response?.ok) {
           setCollectorStatus(response?.error ?? 'Could not withdraw telemetry consent.');
@@ -567,7 +605,7 @@ window.addEventListener('message', (event) => {
 
 if (ALLOWED_PORTAL_ORIGINS.has(window.location.origin)) {
   connectCollectorStatus();
-  chrome.runtime.sendMessage({ type: 'telemetry-ready' }).then(
+  sendToExtension({ type: 'telemetry-ready' }).then(
     (response) => {
       if (response?.ok) {
         startCollector();
