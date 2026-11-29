@@ -4,55 +4,25 @@ Newest entry first. Every chat adds an entry here at the end of its task
 (see `AGENTS.md`). Keep entries short: who, what, what is still open.
 
 ## Open items
-- [ ] **Extension 1.6.0 (feature set v2 + mouse v3) deploy order:** merge the
-  `feature/extension-v2-features` PR into `develop`, wait for CD, check
-  `/api/health`, then reload the extension in `chrome://extensions` and
-  refresh the portal tab. The old API rejects 1.6.0 windows (422).
-- [ ] **New live round 1 with extension 1.6.0 (Areeba, Aleesha):** two days,
-  2-3 sessions per day, per member per day about 1 hour of typing and about
-  1-1.5 hours of mouse/touchpad only (normal portal work: clicking, scrolling,
-  forms). Then export and rebuild with `--live-from <first day of the round>`
-  (the 23-26 Nov rows have no v2/v3 and are left out of these files). Round 2
-  (test) follows after a gap, with `--live-test-from`.
-- [ ] **Deploy order for extension 1.5.3:** merge the device-signals PR into
-  `develop` (API deploys), check `/api/health`, and only then reload the
-  extension in `chrome://extensions`. The old API rejects 1.5.3 windows (422)
-  because unknown fields are forbidden.
-- [ ] Model training (Azka): 3 one-class models (One-Class SVM, Isolation
-  Forest, Autoencoder) per user and modality on the `train` split, thresholds
-  on `calibration`, final metrics on `test`; compare and pick the best. Rules
-  in `AGENTS.md` > "Model training (Azka)". Input-profile clustering comes
-  later (see `docs/input-profiles-design.md`). Steps 1-2 (UB keyboard, UB
-  mouse) done on 27 Nov; live and fusion still open.
-- [ ] **Feature set v2 (Areeba):** UB part **done 27 Nov** (zip v5 sent to
-  Azka). Next: Azka compares v1 vs v2 on UB; **only if v2 helps**, add the
-  same features to the API and the extension and collect a new live round 1
-  (one day, 2-3 sessions; only the modality that improved), then rebuild
-  with `--live-from <first day of the new round>`.
-  **Azka compared v1 vs v2 on 27 Nov (see Log): keyboard v2 helps clearly,
-  mouse v2 helps a little.** Team decides which modality goes into the
-  extension.
-  Keep every current feature, so old and new results can be compared.
-  Mouse v3 (per-stroke features) added for UB on 28 Nov (zip v6); the
-  extension update waits for Azka's v3 tests.
-  - Mouse: speed std / median / p90, acceleration (mean, std, p90), jerk
-    (mean, median, p90), right-click count. In the 27 Nov test these were the
-    most useful (jerk and acceleration first).
-  - Keyboard: backspace rate (a count only, no key text), median dwell /
-    press-press / release-press, and release-release latency.
-  - The same features must come from the extension for live data
-    (`extension/content.js`) and be accepted by the API: deploy the API first,
-    then bump the extension version and reload it.
-  - Note: the old `src/data_pipeline/parsers.py` click pattern does not match
-    UB click lines (`| Left | Click`); `prepare_training_windows.py` reads them
-    correctly, so the current training data is not affected.
-- [ ] Live round 2 (Areeba, Aleesha) for the final live **test** split: collect
-  after a 2-3 day gap (one week better), when Azka says her training code is
-  ready; then export and rerun with `--live-test-from <first day of round 2>`
-  (23-26 Nov data then becomes 75% train / 25% calibration per session).
+- [ ] **Full model training on zip v8 (Azka)** — final data for the 9-10 Dec
+  evaluation. Follow `AGENTS.md` > "Model training (Azka)" steps 1-9: UB and
+  live grids, live fusion, choose on calibration, thresholds (`t_eer`,
+  `t_strict`), save the final models, write `docs/model-results.md`.
+  Target: results by 1-2 Dec.
+- [ ] Optional: more live data on 30 Nov (Areeba, Aleesha) to improve the
+  models; Areeba rebuilds with the same command and sends a new zip, Azka
+  reruns without code changes.
+- [ ] Optional but strong for the evaluation: **live round 2** (test) on
+  3-4 Dec, about 30 min typing + 20 min mouse per member; rebuild with
+  `--live-test-from <first day of round 2>` and rerun.
+- [ ] Iteration 3: scoring in the backend, risk states from the saved
+  thresholds ("Risk decision contract" in `AGENTS.md`), dashboard.
 - [ ] Later: profile clustering + gatekeeper / step-up flow from
   `docs/input-profiles-design.md` (max 7 profiles, removal only after 1 year
   unused, 8th profile -> admin review).
+- [ ] Wheel signal: with page zoom other than 100%, a notched mouse wheel can
+  look "smooth" (`wheel_smooth_ratio`); check and, if so, count notches by
+  `wheelDeltaY % 120` only (extension and pipeline together).
 
 ## Data collection status
 Targets per member: 250 keyboard windows, 150 mouse windows, 4+ sessions on 2+
@@ -69,6 +39,22 @@ rows on Aleesha's device ID) was saved under Areeba's account, so it is valid
 training data.
 
 ## Log
+
+### 2026-11-29 (evening) — Areeba
+- Live data collection done for this round: 29 Nov three sessions per member
+  (on top of 28 Nov). Export of 29 Nov evening: 2558 rows, saved as
+  `data/raw/zerokey_captured/telemetry_live_v2_2026-11-29_final.csv`.
+- Live windows from extension 1.6.x (28-29 Nov): L01 Areeba keyboard 443 /
+  mouse 434, 6 sessions; L02 Aleesha keyboard 421 / mouse 510, 5 sessions.
+  Both above the targets (~300 keyboard, ~200 mouse).
+- Training data **zip v8** (`--live-from 2026-11-28 --live-require-v2`):
+  live keyboard 524 / 173 / 167, live mouse 572 / 188 / 184 (train /
+  calibration / test); UB unchanged. No nulls, no IP, no window in two splits.
+- The team treats v8 as the final data. `AGENTS.md` > "Model training
+  (Azka)" now holds the complete training plan (grids, fusion, choosing on
+  calibration, thresholds, saving the final models, results document).
+  Model training is Azka's task; Areeba did not train.
+- Open items list cleaned up (finished deploy and data items removed).
 
 ### 2026-11-29 — Areeba
 - First live data from extension 1.6.x (export of 29 Nov, 1664 rows): L01
