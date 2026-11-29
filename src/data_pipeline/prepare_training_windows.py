@@ -778,7 +778,8 @@ def _ub_order(row: dict[str, Any]) -> tuple:
 
 
 def live_rows(records: list[dict[str, Any]], report: Counter,
-              test_from: datetime | None = None, live_from: datetime | None = None):
+              test_from: datetime | None = None, live_from: datetime | None = None,
+              require_v2: bool = False):
     usable = []
     seen = set()
     for record in records:
@@ -853,6 +854,12 @@ def live_rows(records: list[dict[str, Any]], report: Counter,
                 } | {"split": split, "device_signals": signal_row})
     keyboard.sort(key=_live_order)
     mouse.sort(key=_live_order)
+    if require_v2:
+        keyboard = drop_without(keyboard, "keyboard", V2_KEYBOARD_FEATURES, report)
+        mouse = drop_without(mouse, "mouse", V2_MOUSE_FEATURES + V3_MOUSE_FEATURES, report)
+        kept = {(r["subject_id"], r["session_id"], r["window_index"]) for r in mouse}
+        signals = [r for r in signals
+                   if (r["subject_id"], r["session_id"], r["window_index"]) in kept]
     harmonize_v2(keyboard, "keyboard", V2_KEYBOARD_FEATURES, report)
     harmonize_v2(mouse, "mouse", V2_MOUSE_FEATURES, report)
     harmonize_v2(mouse, "mouse", V3_MOUSE_FEATURES, report, "v3")
@@ -863,6 +870,15 @@ def live_rows(records: list[dict[str, Any]], report: Counter,
         row["split"] = mouse_split[(row["subject_id"], row["session_id"], row["window_index"])]
     signals.sort(key=_live_order)
     return keyboard, mouse, signals, subject_of
+
+
+def drop_without(rows: list[dict[str, Any]], modality: str, names: list[str],
+                 report: Counter) -> list[dict[str, Any]]:
+    """--live-require-v2: drop live windows sent by an older extension."""
+    key = f"{modality}_features"
+    kept = [row for row in rows if all(name in row[key] for name in names)]
+    report[f"live_{modality}_dropped_without_v2"] += len(rows) - len(kept)
+    return kept
 
 
 def harmonize_v2(rows: list[dict[str, Any]], modality: str, names: list[str],
@@ -1075,6 +1091,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Date (YYYY-MM-DD, Pakistan time): ignore live windows before it, for "
              "example to use only data from a newer extension version.",
     )
+    parser.add_argument(
+        "--live-require-v2", action="store_true",
+        help="Drop live windows without feature set v2 / mouse v3 (sent by an older "
+             "extension) instead of removing v2 from the whole live file.",
+    )
     args = parser.parse_args(argv)
     live_from = None
     if args.live_from:
@@ -1110,6 +1131,7 @@ def main(argv: list[str] | None = None) -> int:
                     "/ 25% calibration and the later round = test; without it 60/20/20",
             "live_test_from": test_from.isoformat() if test_from else None,
             "live_from": live_from.isoformat() if live_from else None,
+            "live_require_v2": args.live_require_v2,
         },
     }
 
@@ -1128,7 +1150,9 @@ def main(argv: list[str] | None = None) -> int:
 
     live_path = args.live_file or _latest_live_file()
     if live_path is not None:
-        keyboard, mouse, signals, subjects = live_rows(read_live(live_path), report, test_from, live_from)
+        keyboard, mouse, signals, subjects = live_rows(
+            read_live(live_path), report, test_from, live_from, args.live_require_v2
+        )
         summary["live_source_file"] = str(live_path)
         summary["live_subjects"] = subjects
         summary["live_keyboard_rows"] = _write_splits(out, "live_keyboard", keyboard)
