@@ -70,6 +70,7 @@ training data.
 
 ## Log
 
+
 ### 2026-11-29 — Areeba
 - First live data from extension 1.6.x (export of 29 Nov, 1664 rows): L01
   28 Nov (3 sessions), L02 28 Nov 23:26 - 29 Nov 02:09 (1 session).
