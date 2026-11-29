@@ -136,40 +136,87 @@ per split). No nulls, no IP, no window in two splits.
   Keep raw data in `data/raw/` only.
 
 ## Model training (Azka)
-Plan: 3 one-class models per user and modality, compared, best one selected.
-1. **Models:** One-Class SVM, Isolation Forest, Autoencoder (LOF if the
-   autoencoder runs out of time).
-2. **Micro model = per user, per modality.** Each user gets a keyboard model
-   and a mouse model, trained only on that user's `train` windows. A user
-   without mouse data (UB 021, 049, 127) gets a keyboard model only; that is
-   expected (like a new employee whose mouse is not enrolled yet), not an
-   error. Leave them out of the mouse averages only.
-3. **Splits:** fit models on `train`; choose thresholds and risk-state
-   boundaries on `calibration`; report final EER / FAR / FRR / AUC on `test`
-   only. Never tune on `test`.
-4. **Scaling:** either fit a scaler per user on that user's `train` clean
-   windows, or use the `_normalized` files (already fitted on train). Never fit
-   anything on calibration or test.
-5. **Impostors:** other users' windows from the **same source and split**
-   (UB vs UB, live vs live). Never use UB windows as impostors for live users.
-6. **Features:** run every model twice for keyboard: 10 absolute features
-   only, and all 15 (absolute + relative). Report both; keep the better set.
-7. **Fusion:** live keyboard and mouse rows of the same window share
-   `session_id` + `window_index`; fuse scores only where both exist in the same
-   split. UB keyboard and mouse are separate recordings: report them per
-   modality.
-8. **Main results come from UB** (148 users). Live (2 users) shows that the
-   same pipeline works on ZeroKey's own data.
-9. **Live test data:** final live results must come from a **second
-   collection round** (Areeba and Aleesha, after a 2-3 day gap; one week is
-   better). When Azka's training code is ready, she tells the team that live
-   round 2 is needed; after it is collected, export again and rerun the
-   pipeline with `--live-test-from <first day of round 2>`. Until then the
-   live test split is only an interim check (last 20% of 23-26 Nov). Note in
-   the report that the live gap is shorter than UB's (about 4 weeks), so live
-   results may look a little better than UB results.
-10. Document training configs, logs, metrics, and limitations as Iteration 2
-    evidence.
+**Final run on training data zip v8 (built 29 Nov).** The team treats this
+data as final for the 9-10 Dec evaluation; more live data (30 Nov, or a
+round 2) is only used to improve it, with the same scripts.
+
+### Data (zip v8, `data/processed/training/`)
+| | train | calibration | test |
+|---|---|---|---|
+| UB keyboard, 148 users | 33,809 | 8,277 | 20,506 |
+| UB mouse, 145 users | 8,722 | 2,260 | 5,605 |
+| Live keyboard, L01 + L02 | 524 | 173 | 167 |
+| Live mouse, L01 + L02 | 572 | 188 | 184 |
+Keyboard 21 features, mouse 27, in UB and live. Live = extension 1.6.x data
+of 28-29 Nov (L01 Areeba 6 sessions, L02 Aleesha 5 sessions, L02 touchpad
+only), split inside every session 60 / 20 / 20 in time order. UB is
+unchanged since v6.
+
+### Fixed rules
+1. **Micro model = per user, per modality**, fitted on that user's `train`
+   windows only. Users without mouse data (UB 021, 049, 127) get a keyboard
+   model only; leave them out of mouse averages.
+2. **Calibration** chooses everything: thresholds, feature set, decision
+   length, minimum strokes, fusion weights, and the final model. **Test is only
+   read once, for the chosen configuration.** Never pick by test EER.
+3. **Impostors** = other users of the same source and split (UB vs UB, live
+   vs live: L01 vs L02). Never UB windows against live users.
+4. **Scaling** is fitted on `train` only (per user, or use `_normalized`).
+5. Fixed seeds (`random_state=42`) and the exact commands go into the run
+   config, so every number can be reproduced.
+
+### Steps
+1. **Setup:** `git pull` on `develop`; unpack zip v8 as its README says;
+   `pip install -r requirements-training.txt`.
+2. **UB grid** (`python -m src.training.train_ub`), one run with the current
+   code: models `ocsvm`, `iforest`, `autoencoder`; keyboard sets `abs10`,
+   `all15`, `abs10_v2`, `all21`; mouse sets `mouse5`, `mouse15`, `mouse27`;
+   `--decision-windows 1` and `4` (1 minute); mouse also `--min-strokes 0`
+   and `2`. Save each run folder.
+3. **Live grid:** add `--source live` to `train_ub` (or a `train_live.py`
+   that reuses its functions; `load_splits` is hard-coded to `"ub"` today).
+   Same grid as UB. With 2 users, also report the number of test decisions
+   per user, because single numbers move a lot.
+4. **Fusion (live only):** turn each modality's score into a per-user
+   z-score with that user's calibration genuine scores (mean / std). One
+   1-minute decision = mean of the z-scores of the last 4 windows of the
+   session, keyboard and mouse together (mouse only if it passes the minimum
+   strokes). Compare fused vs keyboard-only vs mouse-only; the fusion weight
+   (equal, or keyboard-heavy) is chosen on calibration.
+5. **Choose the final configuration per modality (and fused)** by mean
+   calibration EER; then report its test EER, AUC, FAR, FRR, coverage and
+   number of decisions. Keep the full grid as a table.
+6. **Thresholds for the risk engine** (calibration only, per user):
+   `t_eer` = score where FAR = FRR; `t_strict` = score below which only 1% of
+   that user's genuine calibration decisions fall. Higher score = more
+   genuine. Proposed mapping (team to confirm in Iteration 3): score >=
+   `t_eer` CONTINUE; one decision below `t_eer` MONITOR; two in a row below
+   `t_eer` STEP_UP; below `t_strict` twice in a row SHADOW (logged, see
+   "Risk decision contract"); LOSS_OF_PRIVILEGES / TERMINATE after a failed
+   step-up.
+7. **Save the final models** (gitignored), one file per user and modality:
+   `data/processed/models/final/<source>/<subject_id>/<modality>.joblib` with
+   the scaler, the fitted model, the feature list, `t_eer`, `t_strict`,
+   decision windows, minimum strokes, code commit and data zip version, plus a
+   `model_card.json` next to it. Fit on `train` only (thresholds come from
+   calibration, so the model must not see it). Also measure the time to score
+   one window.
+8. **Write `docs/model-results.md`** (no user IDs or IP addresses): UB and
+   live grids, chosen configurations, per-user live results, fusion, speed,
+   and limitations: only 2 live users; live data from 2 days; live test is
+   from the same sessions as train (optimistic) until a round 2; L02 is
+   touchpad and L01 mouse (part of the difference may be the device); UB mouse
+   windows have little movement; relative keyboard features did not help.
+9. Add a `docs/PROGRESS.md` entry with the headline numbers, then commit,
+   push and give the PR text (see "End of every task").
+
+### If more data comes
+- New live data (for example 30 Nov): Areeba exports, rebuilds with the same
+  command (`--live-from 2026-11-28 --live-require-v2`) and sends a new zip;
+  rerun steps 3-8 without code changes.
+- Round 2 after a gap: rebuild with `--live-test-from <first day of round 2>`
+  (round 1 then becomes 75 / 25 train / calibration per session) and rerun;
+  that becomes the main live result.
 
 ## Risk decision contract (until the Shadow Environment exists)
 The Shadow Environment is built later. Until then, any component that maps a
