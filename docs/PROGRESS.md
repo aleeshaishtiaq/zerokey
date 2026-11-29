@@ -70,6 +70,23 @@ training data.
 
 ## Log
 
+### 2026-11-29 — Areeba
+- First live data from extension 1.6.x (export of 29 Nov, 1664 rows): L01
+  28 Nov (3 sessions), L02 28 Nov 23:26 - 29 Nov 02:09 (1 session).
+  Live windows: keyboard L01 133 / L02 178, mouse L01 208 / L02 292. Mouse
+  target met; keyboard below the ~300 target.
+- New pipeline option `--live-require-v2`: drops live windows from an older
+  extension instead of removing v2 from the whole file
+  (`tests/test_live_require_v2.py`; full suite 101 passed).
+- Rebuilt with `--live-from 2026-11-28 --live-require-v2`: live keyboard 21
+  features, live mouse 27 (same as UB). UB unchanged. Zip **v7** for Azka.
+- Quick check (2 users, interim per-session split, very small test sets):
+  mouse improves with v2/v3 (EER ~0.46 -> ~0.42; Isolation Forest, mouse27,
+  1 minute ~0.40). Keyboard is weak on this data (~0.44), unlike 23-26 Nov
+  (~0.27): the two members' typing is closer this time (median dwell L01
+  135 -> 126 ms, L02 102 -> 113 ms) and there are only 25-35 test windows per
+  member. More typing data is needed before judging live keyboard.
+
 ### 2026-11-28 (morning) — Areeba
 - Bug in 1.6.0: on the hosted portal the extension also injects the content
   script through a dynamic registration (`registerHostedPortalScript`), whose
