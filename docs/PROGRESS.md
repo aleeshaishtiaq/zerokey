@@ -22,16 +22,28 @@ Newest entry first. Every chat adds an entry here at the end of its task
      `..\.venv\Scripts\python.exe -m src.risk.upload_models --models data\processed\models\api\v9`
      (6 lines "uploaded ... model for ..."). Only adds rows to the new table
      `risk_models`; nothing else changes.
-  4. Step-up: do **not** do the Auth0 MFA setup (see the next item). Until
-     the ZeroKey TOTP step-up exists, set `STEP_UP_REQUIRE_MFA=false` in the
+  4. (Done 3 Dec, now replaced by the TOTP step-up below.) Step-up: do
+     **not** do the Auth0 MFA setup. Until the TOTP step-up was merged,
+     `STEP_UP_REQUIRE_MFA=false` was set in the
      Vercel project's Environment Variables and redeploy, otherwise every
      step-up fails and even the real user gets "Session ended".
-  5. Reload the extension (must show 1.7.0) and refresh the portal. After about
+  5. Reload the extension (now 1.8.0) and refresh the portal. After about
      a minute of typing the risk chip appears in the bottom-right corner.
   6. Aleesha: add `data-zerokey-sensitive` to every sensitive portal control
      (submit, delete, export, transfer). Keep the portal address the same.
 - [ ] **Step-up with ZeroKey's own TOTP code (decided 3 Dec, replaces Auth0
-  MFA).** Why: the Auth0 trial ends around 4-5 Dec; the tenant then falls back
+  MFA).** Code done 3 Dec (Azka, branch `feature/totp-step-up`, see Log).
+  **Go-live order (a and b before the merge, otherwise the code check answers
+  503 and HIGH sessions cannot be verified):** (a) one member makes the team
+  key `python -m src.risk.enroll_totp --new-key`, shares it privately, every
+  member puts it in `.env`, and it goes into the Vercel `zerokey` project as
+  `TOTP_ENCRYPTION_KEY`; (b) every member runs
+  `python -m src.risk.enroll_totp --user "<own Auth0 ID>"` (works before the
+  merge: it only needs `DATABASE_URL` and the key) and adds the key in Google
+  Authenticator ("Enter a setup key"); (c) merge the PR (CD deploys the API
+  with the key); (d) reload extension 1.8.0. Details: `docs/risk-engine.md` >
+  "Step-up with a one-time code".
+  Why TOTP: the Auth0 trial ends around 4-5 Dec; the tenant then falls back
   to the Free plan (Google sign-in keeps working, the Auth0 domain, client ID,
   audience and user IDs stay the same, so the models stay valid), but MFA /
   one-time password is a paid feature and may stop working before the demo.
@@ -90,6 +102,35 @@ rows on Aleesha's device ID) was saved under Areeba's account, so it is valid
 training data.
 
 ## Log
+
+### 2026-12-03 — Azka
+- Go-live steps 3-5 done: `STEP_UP_REQUIRE_MFA=false` in Vercel (`zerokey`
+  project) and the last CD run re-run (prebuilt deployments cannot be
+  redeployed from Vercel); 6 models uploaded; extension 1.7.0 shows the risk
+  chip (normal typing LOW, changed typing MEDIUM).
+- TOTP step-up (replaces Auth0 MFA), branch `feature/totp-step-up`:
+  - `src/risk/totp.py`: RFC 6238 check with the standard library (SHA-1,
+    6 digits, 30 s steps, +-1 step); secret encrypted with Fernet, key in
+    `TOTP_ENCRYPTION_KEY`.
+  - Table `risk_totp` (`src/data/risk_store.py`): encrypted secret and last
+    used step; one UPDATE marks a step used, so a code works only once.
+  - `POST /api/risk/step-up` now takes `{session_id, code}` with the user's
+    own token: right code -> LOW; wrong code -> stays HIGH with only
+    "Wrong code" (no count; `last_try` warns before the 5th); 5 wrong codes in
+    the session, 10 for the account within an hour (all sessions; then the
+    account's step-ups fail until the hour ends), cancel (no code) or another
+    account -> CRITICAL; not enrolled -> 409; key missing or changed -> 503.
+    The Auth0 MFA claim check and `STEP_UP_REQUIRE_MFA` are gone. Why 5 tries
+    and not 1: `docs/risk-engine.md`.
+  - `python -m src.risk.enroll_totp --new-key | --user <id> [--replace]`.
+  - Extension 1.8.0: the HIGH box asks for the 6-digit code (Verify /
+    Cancel, Enter works); the code's keystrokes do not reach the collector;
+    no Auth0 step-up sign-in any more.
+  - Tests: `tests/test_totp.py` (RFC 6238 vectors, drift, one-time use,
+    encryption, store, enrolment script) and updated service, API and
+    extension tests; 150 passed.
+  - `docs/risk-engine.md` and `.env.example` updated.
+- Next: team key + enrolment of every member (Open items), dashboard, rehearsal.
 
 ### 2026-12-03 - Areeba
 - Live keyboard final model switched to Random Forest (tied with MLP on

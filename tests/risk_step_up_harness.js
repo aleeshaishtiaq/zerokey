@@ -1,5 +1,5 @@
 // Runs the real extension/background.js with a fake chrome API and checks the
-// risk round trip: telemetry response -> risk, and the step-up sign-in.
+// risk round trip: telemetry response -> risk, and the step-up code (TOTP).
 // Used by tests/test_extension_risk.py.
 const fs = require('fs');
 const path = require('path');
@@ -49,7 +49,10 @@ const sandbox = {
       return json(201, { status: 'accepted', risk: { risk_state: 'HIGH', action: 'STEP_UP' } });
     }
     if (url.endsWith('/api/risk/step-up')) {
-      return json(200, { risk_state: body.passed ? 'LOW' : 'CRITICAL' });
+      if (body.code === undefined) return json(200, { risk_state: 'CRITICAL', action: 'SOFT_BLOCK' });
+      if (body.code === '123456') return json(200, { risk_state: 'LOW', code_accepted: true });
+      if (body.code === '999999') return json(409, { detail: 'no authenticator is set up for this account' });
+      return json(200, { risk_state: 'HIGH', code_accepted: false, attempts_left: 4 });
     }
     return json(404, {});
   },
@@ -88,16 +91,17 @@ function send(message) {
   const window = await send({ type: 'telemetry-window', payload: { collection_version: 2, session_id: 's1', timestamp: 't', mouse_features: {}, keyboard_features: {} } });
   result.window_risk = window.risk;
 
-  calls.length = 0;
-  result.passed = await send({ type: 'risk-step-up', session_id: 's1' });
-  result.passed_authorize = calls.find((c) => c.url === 'authorize').params;
-  result.passed_report = calls.find((c) => c.url === '/api/risk/step-up');
-  result.token_after = (await session.get('auth0_access_token')).auth0_access_token;
-  result.new_token = token('user-a', 2);
-
-  calls.length = 0;
-  signIn = 'cancel';
-  result.cancelled = await send({ type: 'risk-step-up', session_id: 's1' });
-  result.cancelled_report = calls.find((c) => c.url === '/api/risk/step-up');
+  const stepUp = async (name, message) => {
+    calls.length = 0;
+    result[name] = await send({ type: 'risk-step-up', session_id: 's1', ...message });
+    result[`${name}_report`] = calls.find((c) => c.url === '/api/risk/step-up') ?? null;
+    result[`${name}_sign_in`] = calls.some((c) => c.url === 'authorize');
+  };
+  await stepUp('passed', { code: '123456' });
+  await stepUp('wrong', { code: '000000' });
+  await stepUp('not_enrolled', { code: '999999' });
+  await stepUp('cancelled', { code: null });
+  await stepUp('invalid', { code: '12ab' });
+  result.token = token('user-a', 1);
   process.stdout.write(JSON.stringify(result));
 })();

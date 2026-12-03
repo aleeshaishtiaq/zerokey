@@ -54,8 +54,7 @@ function authConfigIsValid() {
 }
 
 // Runs the Auth0 sign-in in a browser window and returns the token response.
-// extraParams adds authorize parameters (the step-up asks for a fresh sign-in
-// and the one-time code).
+// extraParams adds authorize parameters.
 async function authorizeWithAuth0(extraParams = {}) {
   if (!authConfigIsValid()) {
     throw new Error('Auth0 domain, client ID, and API audience must be configured first.');
@@ -465,51 +464,31 @@ async function sendTelemetry(payload) {
   return { public_ip_status: publicIp.status, risk: body?.risk ?? null };
 }
 
-// Step-up re-authentication for a session the risk engine marked HIGH:
-// a fresh Auth0 sign-in that must include the one-time code (MFA). The API
-// only accepts the pass with a new token of the same account; a cancelled or
-// failed sign-in is reported as a failed step-up (the session is soft-blocked).
-async function stepUpSession(sessionId) {
+// Step-up for a session the risk engine marked HIGH: the user types the
+// 6-digit code of their authenticator app (TOTP) and the API checks it.
+// code === null means the user cancelled, which ends the session (CRITICAL).
+// A wrong code keeps the session HIGH until five wrong codes.
+async function stepUpSession(sessionId, code) {
   const riskUrl = `${CONFIG.apiOrigin.replace(/\/+$/, '')}/api/risk/step-up`;
-  const report = async (token, passed) => {
-    const response = await fetch(riskUrl, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ session_id: sessionId, passed }),
-    });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      const error = new Error(body?.detail || `Step-up returned HTTP ${response.status}.`);
-      error.status = response.status;
-      throw error;
-    }
-    return body;
-  };
-
-  let tokenResult;
-  try {
-    tokenResult = await authorizeWithAuth0({ prompt: 'login', max_age: '0', zerokey_step_up: '1' });
-  } catch (error) {
-    console.warn('Step-up sign-in was cancelled or failed.', error);
-    return { ok: false, error: 'Verification was not completed.', risk: await report(await getAccessToken(), false) };
+  const body = code === null ? { session_id: sessionId } : { session_id: sessionId, code };
+  const response = await fetch(riskUrl, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${await getAccessToken()}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const risk = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    // Not enrolled or not configured: the session is unchanged, the box stays open.
+    return { ok: false, error: risk?.detail || `Step-up returned HTTP ${response.status}.`, risk: null };
   }
-  try {
-    const risk = await report(tokenResult.access_token, true);
-    const saved = await chrome.storage.local.get(LAST_SUBJECT_KEY);
-    if (tokenSubject(tokenResult.access_token) === saved[LAST_SUBJECT_KEY]) {
-      await chrome.storage.session.set({
-        [ACCESS_TOKEN_KEY]: tokenResult.access_token,
-        [ACCESS_TOKEN_EXPIRY_KEY]: Date.now() + tokenResult.expires_in * 1000,
-      });
-    }
+  if (risk.risk_state === 'LOW') {
     return { ok: true, risk };
-  } catch (error) {
-    if (error.status === 401) {
-      // Signed in again but without the one-time code: counts as failed.
-      return { ok: false, error: error.message, risk: await report(await getAccessToken(), false) };
-    }
-    throw error;
   }
+  if (risk.risk_state === 'CRITICAL') {
+    return { ok: false, error: 'Verification failed.', risk };
+  }
+  const left = typeof risk.attempts_left === 'number' ? ` ${risk.attempts_left} tries left.` : '';
+  return { ok: false, error: `Wrong code.${left}`, risk };
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -655,11 +634,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message?.type === 'risk-step-up') {
-    if (!senderOrigin || !ALLOWED_PORTAL_ORIGINS.has(senderOrigin) || typeof message.session_id !== 'string') {
+    const code = message.code ?? null;
+    if (
+      !senderOrigin || !ALLOWED_PORTAL_ORIGINS.has(senderOrigin) || typeof message.session_id !== 'string' ||
+      (code !== null && !/^[0-9]{6}$/.test(code))
+    ) {
       sendResponse({ ok: false, error: 'Invalid step-up request.' });
       return false;
     }
-    stepUpSession(message.session_id).then(sendResponse, (error) => {
+    stepUpSession(message.session_id, code).then(sendResponse, (error) => {
       console.error('Step-up re-authentication failed.', error);
       sendResponse({ ok: false, error: error instanceof Error ? error.message : 'Step-up failed.' });
     });
