@@ -76,7 +76,7 @@
       </header>
       <div class="content-area">
         <section class="view-section active" id="section-overview" data-title="Overview">
-          <div class="page-heading"><div><span class="eyebrow">TUESDAY, OCTOBER 13, 2026</span><h1>Good morning, <span id="welcome-name">Amina</span></h1><p>Here is what is happening across your service portfolio today.</p></div><button class="button button-outline" id="overview-export"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M5 17v4h14v-4"/></svg>Export customer data</button></div>
+          <div class="page-heading"><div><span class="eyebrow">TUESDAY, OCTOBER 13, 2026</span><h1>Good morning, <span id="welcome-name">Amina</span></h1><p>Here is what is happening across your service portfolio today.</p></div><button class="button button-outline" id="overview-export" data-zerokey-sensitive><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M5 17v4h14v-4"/></svg>Export customer data</button></div>
           <div class="overview-layout">
             <div class="overview-main">
               <div class="metric-grid">
@@ -98,7 +98,7 @@
         </section>
 
         <section class="view-section" id="section-customers" data-title="Customers">
-          <div class="page-heading"><div><span class="eyebrow">CUSTOMER OPERATIONS</span><h1>Customers</h1><p>Manage service records across your portfolio.</p></div><button class="button button-primary" id="customer-export"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M5 17v4h14v-4"/></svg>Export CSV</button></div>
+          <div class="page-heading"><div><span class="eyebrow">CUSTOMER OPERATIONS</span><h1>Customers</h1><p>Manage service records across your portfolio.</p></div><button class="button button-primary" id="customer-export" data-zerokey-sensitive><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M5 17v4h14v-4"/></svg>Export CSV</button></div>
           <div class="panel data-panel"><div class="table-toolbar"><div class="toolbar-search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="customer-search" type="search" placeholder="Search name or customer ID"></div><div class="toolbar-filters"><label class="select-label"><span>Status</span><select id="customer-status-filter"><option value="">All statuses</option><option>Active</option><option>Suspended</option><option>Pending</option></select></label><label class="select-label"><span>Service</span><select id="customer-service-filter"><option value="">All services</option><option>Fiber</option><option>Broadband</option><option>Landline</option><option>Bundle</option></select></label></div><span class="record-count" id="customer-record-count"></span></div><div class="table-wrap"><table class="customer-table"><thead><tr><th><button data-sort="id">Customer ID <span>↕</span></button></th><th><button data-sort="name">Customer <span>↕</span></button></th><th><button data-sort="service">Service <span>↕</span></button></th><th>Registered contact</th><th><button data-sort="status">Connection <span>↕</span></button></th><th>Package</th><th><button data-sort="bill">Monthly bill <span>↕</span></button></th><th>Remaining dues</th><th>Signal</th><th>Complaint</th><th>Actions</th></tr></thead><tbody id="customer-rows"></tbody></table><div class="empty-state is-hidden" id="customer-empty">No customers match these filters.</div></div><div class="table-foot"><span id="customer-table-summary"></span></div></div>
         </section>
 
