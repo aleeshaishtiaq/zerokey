@@ -8,7 +8,7 @@ Tables (created on first use, like ``telemetry_records``):
 """
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
 
@@ -64,6 +64,10 @@ class RiskTotpRecord(Base):
     secret_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
     last_step: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     enrolled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # Wrong codes of this account across all sessions, counted per time window.
+    failure_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    failure_window_start: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True)
 
 
 def _aware(moment):
@@ -160,7 +164,9 @@ class DatabaseRiskStore:
             row = session.get(RiskTotpRecord, user_id)
             if row is None:
                 return None
-            return {"secret_encrypted": row.secret_encrypted, "last_step": row.last_step}
+            return {"secret_encrypted": row.secret_encrypted, "last_step": row.last_step,
+                    "failure_count": row.failure_count or 0,
+                    "failure_window_start": _aware(row.failure_window_start)}
 
     def put_totp(self, user_id: str, secret_encrypted: str) -> None:
         """Enrol (or re-enrol) a member; a new secret starts with no used step."""
@@ -172,6 +178,8 @@ class DatabaseRiskStore:
             row.secret_encrypted = secret_encrypted
             row.last_step = None
             row.enrolled_at = datetime.now(timezone.utc)
+            row.failure_count = 0
+            row.failure_window_start = None
             session.commit()
 
     def use_totp_step(self, user_id: str, step: int) -> bool:
@@ -188,3 +196,15 @@ class DatabaseRiskStore:
                 .values(last_step=step))
             session.commit()
             return result.rowcount == 1
+
+    def add_totp_failure(self, user_id: str, now: datetime, window: timedelta) -> int:
+        """Count a wrong code for the account; returns the count in the current window."""
+        with self._session() as session:
+            row = session.get(RiskTotpRecord, user_id, with_for_update=True)
+            start = _aware(row.failure_window_start)
+            if start is None or now - start >= window:
+                row.failure_window_start, row.failure_count = now, 1
+            else:
+                row.failure_count = (row.failure_count or 0) + 1
+            session.commit()
+            return row.failure_count

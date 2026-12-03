@@ -52,7 +52,8 @@ const sandbox = {
       if (body.code === undefined) return json(200, { risk_state: 'CRITICAL', action: 'SOFT_BLOCK' });
       if (body.code === '123456') return json(200, { risk_state: 'LOW', code_accepted: true });
       if (body.code === '999999') return json(409, { detail: 'no authenticator is set up for this account' });
-      return json(200, { risk_state: 'HIGH', code_accepted: false, attempts_left: 4 });
+      if (body.code === '555555') return json(200, { risk_state: 'HIGH', code_accepted: false, last_try: true });
+      return json(200, { risk_state: 'HIGH', code_accepted: false, last_try: false });
     }
     return json(404, {});
   },
@@ -99,6 +100,7 @@ function send(message) {
   };
   await stepUp('passed', { code: '123456' });
   await stepUp('wrong', { code: '000000' });
+  await stepUp('last_try', { code: '555555' });
   await stepUp('not_enrolled', { code: '999999' });
   await stepUp('cancelled', { code: null });
   await stepUp('invalid', { code: '12ab' });

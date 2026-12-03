@@ -237,9 +237,10 @@ def risk_step_up(
     """Check the step-up one-time code (TOTP) for a HIGH session.
 
     The right code of the session owner sets the session back to LOW (each
-    code works once). A wrong code keeps it HIGH and returns ``attempts_left``;
-    five wrong codes, a cancel (no code) or another account make the session
-    CRITICAL (soft block). See docs/risk-engine.md.
+    code works once). A wrong code keeps it HIGH; ``last_try`` is true when
+    the next wrong code ends the session. Five wrong codes in the session, ten
+    for the account within an hour, a cancel (no code) or another account make
+    the session CRITICAL (soft block). See docs/risk-engine.md.
     """
     service = _require_risk_service()
     try:

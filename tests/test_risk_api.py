@@ -80,7 +80,8 @@ def test_step_up_with_the_authenticator_code(database):
     code = totp.code_at(SECRET, datetime.now(timezone.utc).timestamp())
     wrong = "000000" if code != "000000" else "111111"
     result = step_up(session_id, wrong)
-    assert result["code_accepted"] is False and result["attempts_left"] == 4
+    assert result["code_accepted"] is False and result["last_try"] is False
+    assert "attempts_left" not in result
     assert result["action"] in ("STEP_UP", "LOSS_OF_PRIVILEGES")
     result = step_up(session_id, code)
     assert result["risk_state"] == "LOW" and result["code_accepted"] is True

@@ -1,6 +1,7 @@
 """TOTP step-up codes (RFC 6238) and the enrolment script."""
 
 import base64
+from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -86,13 +87,23 @@ def test_store_marks_each_step_used_once(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'risk.db'}")
     store = DatabaseRiskStore()
     store.put_totp("auth0|u1", "encrypted")
-    assert store.get_totp("auth0|u1") == {"secret_encrypted": "encrypted", "last_step": None}
+    assert store.get_totp("auth0|u1") == {
+        "secret_encrypted": "encrypted", "last_step": None,
+        "failure_count": 0, "failure_window_start": None,
+    }
     assert store.use_totp_step("auth0|u1", 100) is True
     assert store.use_totp_step("auth0|u1", 100) is False
     assert store.use_totp_step("auth0|u1", 99) is False
     assert store.use_totp_step("auth0|u1", 101) is True
+    now = datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc)
+    hour = timedelta(hours=1)
+    assert store.add_totp_failure("auth0|u1", now, hour) == 1
+    assert store.add_totp_failure("auth0|u1", now + timedelta(minutes=30), hour) == 2
+    assert store.get_totp("auth0|u1")["failure_window_start"] == now
+    assert store.add_totp_failure("auth0|u1", now + timedelta(minutes=61), hour) == 1
     store.put_totp("auth0|u1", "new")
     assert store.get_totp("auth0|u1")["last_step"] is None
+    assert store.get_totp("auth0|u1")["failure_count"] == 0
     assert store.get_totp("auth0|nobody") is None
 
 

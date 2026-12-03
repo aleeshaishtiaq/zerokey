@@ -467,7 +467,8 @@ async function sendTelemetry(payload) {
 // Step-up for a session the risk engine marked HIGH: the user types the
 // 6-digit code of their authenticator app (TOTP) and the API checks it.
 // code === null means the user cancelled, which ends the session (CRITICAL).
-// A wrong code keeps the session HIGH until five wrong codes.
+// A wrong code keeps the session HIGH; the API says when the next wrong code
+// would end the session (last_try), but not how many tries are left.
 async function stepUpSession(sessionId, code) {
   const riskUrl = `${CONFIG.apiOrigin.replace(/\/+$/, '')}/api/risk/step-up`;
   const body = code === null ? { session_id: sessionId } : { session_id: sessionId, code };
@@ -487,8 +488,10 @@ async function stepUpSession(sessionId, code) {
   if (risk.risk_state === 'CRITICAL') {
     return { ok: false, error: 'Verification failed.', risk };
   }
-  const left = typeof risk.attempts_left === 'number' ? ` ${risk.attempts_left} tries left.` : '';
-  return { ok: false, error: `Wrong code.${left}`, risk };
+  const error = risk.last_try
+    ? 'Wrong code. Last try: another wrong code ends this session.'
+    : 'Wrong code.';
+  return { ok: false, error, risk };
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {

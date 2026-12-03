@@ -9,7 +9,7 @@ dictionary store).
 """
 
 from collections import deque
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from src.data_pipeline.prepare_training_windows import _number, clean_keyboard, clean_mouse
 from src.risk.agent import RiskAgent, SessionState
@@ -19,10 +19,21 @@ from src.risk.totp import decrypt_secret, verify
 _SCORER_CACHE = {}
 # Wrong one-time codes allowed per step-up before the session becomes CRITICAL.
 MAX_CODE_ATTEMPTS = 5
+# Wrong codes allowed per account across all its sessions in FAILURE_WINDOW.
+# Stops an attacker from opening new sessions to get new tries: after the
+# limit every step-up of the account fails (CRITICAL) until the window ends.
+ACCOUNT_FAILURE_LIMIT = 10
+FAILURE_WINDOW = timedelta(hours=1)
 
 
 class NotEnrolledError(LookupError):
     """The session owner has no authenticator (TOTP) set up yet."""
+
+
+def _account_locked(enrolment, now):
+    start = enrolment.get("failure_window_start")
+    return (start is not None and now - start < FAILURE_WINDOW
+            and enrolment.get("failure_count", 0) >= ACCOUNT_FAILURE_LIMIT)
 
 
 def clean_window(keyboard_raw, mouse_raw):
@@ -115,9 +126,10 @@ class RiskService:
         ``code=None`` means the user cancelled: the session becomes CRITICAL.
         The right code of the session owner sets the session back to LOW; each
         code works only once. A wrong code keeps the session HIGH and counts;
-        after ``MAX_CODE_ATTEMPTS`` wrong codes the session becomes CRITICAL.
-        A request from a different account than the session owner counts as a
-        failed step-up.
+        after ``MAX_CODE_ATTEMPTS`` wrong codes in the session, or
+        ``ACCOUNT_FAILURE_LIMIT`` for the account within ``FAILURE_WINDOW``,
+        the session becomes CRITICAL. A request from a different account than
+        the session owner counts as a failed step-up.
         """
         now = now or datetime.now(timezone.utc)
         state, data = self._load(session_id)
@@ -140,6 +152,10 @@ class RiskService:
         if enrolment is None:
             raise NotEnrolledError("no authenticator is set up for this account "
                                    "(run python -m src.risk.enroll_totp)")
+        if _account_locked(enrolment, now):
+            result = agent.step_up_result(state, False)
+            result["note"] = "step-up locked: too many wrong codes for this account"
+            return self._save(owner, session_id, state, data, now, result)
         step = verify(decrypt_secret(enrolment["secret_encrypted"]), code, now.timestamp(),
                       enrolment.get("last_step"))
         if step is not None and self.store.use_totp_step(owner, step):
@@ -147,16 +163,21 @@ class RiskService:
             result["code_accepted"] = True
             return self._save(owner, session_id, state, data, now, result)
 
+        # Wrong (or reused) code. The reply says only "wrong" and, before the
+        # last allowed try, that the next wrong code ends the session; it does
+        # not give the number of tries left.
+        account_failures = self.store.add_totp_failure(owner, now, FAILURE_WINDOW)
         failures = int(data.get("step_up_failures", 0)) + 1
-        if failures >= MAX_CODE_ATTEMPTS:
+        if failures >= MAX_CODE_ATTEMPTS or account_failures >= ACCOUNT_FAILURE_LIMIT:
             result = agent.step_up_result(state, False)
-            result["note"] = f"{MAX_CODE_ATTEMPTS} wrong one-time codes"
+            result["note"] = ("too many wrong codes for this account"
+                              if account_failures >= ACCOUNT_FAILURE_LIMIT
+                              else f"{MAX_CODE_ATTEMPTS} wrong one-time codes")
         else:
             data["step_up_failures"] = failures
-            left = MAX_CODE_ATTEMPTS - failures
-            result = RiskAgent._result(state, None, None, None, 0,
-                                       f"wrong one-time code ({left} tries left)")
-            result["attempts_left"] = left
+            result = RiskAgent._result(state, None, None, None, 0, "wrong one-time code")
+            result["last_try"] = (failures == MAX_CODE_ATTEMPTS - 1
+                                  or account_failures == ACCOUNT_FAILURE_LIMIT - 1)
         result["code_accepted"] = False
         return self._save(owner, session_id, state, data, now, result)
 

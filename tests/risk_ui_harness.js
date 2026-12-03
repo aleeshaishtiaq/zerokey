@@ -63,7 +63,7 @@ risk.apply({ risk_state: 'LOW', confidence_genuine: 0.9 }, 's1'); out.back_to_lo
 // Step-up box: the 6-digit code goes to the extension; wrong code keeps it open.
 const requests = [];
 const replies = {
-  '000000': { ok: false, error: 'Wrong code. 4 tries left.', risk: { risk_state: 'HIGH', confidence_genuine: 0.2 } },
+  '000000': { ok: false, error: 'Wrong code.', risk: { risk_state: 'HIGH', confidence_genuine: 0.2 } },
   '123456': { ok: true, risk: { risk_state: 'LOW', confidence_genuine: 0.9 } },
 };
 risk.configure({
