@@ -3,6 +3,13 @@
 
 ZEROKEY - Zero Dependency Browser Extension for Continuous Post-Login Authentication and Active Cyber Deception
 
+## TCL Portal
+
+The enterprise portal in `frontend/` is the TCL Portal back office (customers,
+billing, tickets, field jobs, network, resellers, notifications, reports and
+settings). Setup, seed data, roles and the default admin sign-in are in
+[`frontend/README.md`](frontend/README.md).
+
 ## Continuous Integration (CI)
 
 The GitHub Actions workflow `.github/workflows/ci.yml` runs on every push to

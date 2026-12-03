@@ -42,7 +42,7 @@ export async function initializePortalAuth(onAuthorized, setStatus) {
       authorizationParams: {
         audience,
         redirect_uri: `${window.location.origin}/`,
-        scope: 'openid',
+        scope: 'openid profile email',
       },
       cacheLocation: 'memory',
       useRefreshTokens: false,
@@ -144,3 +144,26 @@ export async function signOutPortal() {
     logoutParams: { returnTo: `${window.location.origin}/` },
   });
 }
+
+export async function getPortalAccessToken() {
+  if (!auth0Client && auth0ClientPromise) {
+    auth0Client = await auth0ClientPromise;
+  }
+  if (!auth0Client) {
+    throw new Error('Sign in to the portal first.');
+  }
+  return auth0Client.getTokenSilently();
+}
+
+export async function getPortalUser() {
+  if (!auth0Client) {
+    return null;
+  }
+  try {
+    return (await auth0Client.getUser()) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export const portalApiBaseUrl = apiBaseUrl;

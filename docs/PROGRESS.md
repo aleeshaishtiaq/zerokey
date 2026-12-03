@@ -108,6 +108,33 @@ training data.
 
 ## Log
 
+### 2026-12-04 — Aleesha
+- **TCL Portal** (`frontend/`) is now a complete, fully dynamic back office
+  named "TCL - Telecommunication Company Limited Portal". All 13 modules
+  (sign-in, dashboard, customers, global search, packages, billing,
+  tickets, technician jobs, network/NOC, resellers, notifications, reports,
+  settings) read and write the database through the new API routes under
+  `/api/portal` (`src/portal/`). Auth0 sign-in stays. Light theme, emerald
+  brand, animated network skyline on the dashboard, works on mobile, keyboard
+  support (`/` focuses search, Esc closes dialogs, Enter submits).
+- New tables `portal_*` are created on first use; sample data with
+  `python -m src.portal.seed` (`--reset` to start again). Details, roles,
+  billing rules and the default admin: `frontend/README.md`.
+- New env vars (appended to `.env.example`, nothing existing changed):
+  `PORTAL_SECRET_KEY` (Fernet key for stored secrets; also needed in the
+  Vercel API project) and optional `PORTAL_SUPER_ADMINS`. New dependency:
+  `bcrypt` (PPPoE password hashing).
+- CORS now also allows PUT, PATCH and DELETE (portal edits).
+- All 7 existing `data-zerokey-sensitive` controls kept with the same
+  id/class/form; the new sensitive actions (terminate, suspend, delete,
+  reset PPPoE password, disconnect, change package, save payment,
+  discount/adjustment, refund, bulk send, save settings, API key and
+  password fields) carry the attribute too. `#telemetry-status` is still in
+  the new-ticket form. Extension and TOTP code not touched.
+- Tests: `tests/test_portal_api.py` (19 tests, SQLite).
+- Open: put `PORTAL_SECRET_KEY` in `.env` and in Vercel, run the seed once
+  against Supabase, then sign in with the seeded admin account.
+
 ### 2026-12-04 — Azka
 - Admin dashboard: new **Live Risk** page (sidebar link under Telemetry,
   route `/risk`, `dashboard/src/pages/LiveRiskPage.tsx`). Count of sessions per
