@@ -53,7 +53,10 @@ function authConfigIsValid() {
   );
 }
 
-async function loginWithAuth0() {
+// Runs the Auth0 sign-in in a browser window and returns the token response.
+// extraParams adds authorize parameters (the step-up asks for a fresh sign-in
+// and the one-time code).
+async function authorizeWithAuth0(extraParams = {}) {
   if (!authConfigIsValid()) {
     throw new Error('Auth0 domain, client ID, and API audience must be configured first.');
   }
@@ -87,6 +90,7 @@ async function loginWithAuth0() {
     code_challenge: challenge,
     code_challenge_method: 'S256',
     state,
+    ...extraParams,
   }).toString();
 
   const callback = await chrome.identity.launchWebAuthFlow({
@@ -123,7 +127,11 @@ async function loginWithAuth0() {
   if (typeof tokenResult.access_token !== 'string' || typeof tokenResult.expires_in !== 'number') {
     throw new Error('Auth0 returned an invalid access token response.');
   }
+  return tokenResult;
+}
 
+async function loginWithAuth0() {
+  const tokenResult = await authorizeWithAuth0();
   await chrome.storage.session.set({
     [ACCESS_TOKEN_KEY]: tokenResult.access_token,
     [ACCESS_TOKEN_EXPIRY_KEY]: Date.now() + tokenResult.expires_in * 1000,
@@ -182,7 +190,7 @@ async function registerHostedPortalScript() {
       id: 'zerokey-hosted-portal',
       matches: [originPattern],
       // Same files and order as content_scripts in manifest.json.
-      js: ['config.js', 'features.js', 'content.js'],
+      js: ['config.js', 'features.js', 'risk.js', 'content.js'],
       runAt: 'document_start',
       persistAcrossSessions: true,
     },
@@ -450,7 +458,58 @@ async function sendTelemetry(payload) {
     error.status = response.status;
     throw error;
   }
-  return { public_ip_status: publicIp.status };
+  let body = {};
+  if (typeof response.json === 'function') {
+    body = await response.json().catch(() => ({}));
+  }
+  return { public_ip_status: publicIp.status, risk: body?.risk ?? null };
+}
+
+// Step-up re-authentication for a session the risk engine marked HIGH:
+// a fresh Auth0 sign-in that must include the one-time code (MFA). The API
+// only accepts the pass with a new token of the same account; a cancelled or
+// failed sign-in is reported as a failed step-up (the session is soft-blocked).
+async function stepUpSession(sessionId) {
+  const riskUrl = `${CONFIG.apiOrigin.replace(/\/+$/, '')}/api/risk/step-up`;
+  const report = async (token, passed) => {
+    const response = await fetch(riskUrl, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session_id: sessionId, passed }),
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = new Error(body?.detail || `Step-up returned HTTP ${response.status}.`);
+      error.status = response.status;
+      throw error;
+    }
+    return body;
+  };
+
+  let tokenResult;
+  try {
+    tokenResult = await authorizeWithAuth0({ prompt: 'login', max_age: '0', zerokey_step_up: '1' });
+  } catch (error) {
+    console.warn('Step-up sign-in was cancelled or failed.', error);
+    return { ok: false, error: 'Verification was not completed.', risk: await report(await getAccessToken(), false) };
+  }
+  try {
+    const risk = await report(tokenResult.access_token, true);
+    const saved = await chrome.storage.local.get(LAST_SUBJECT_KEY);
+    if (tokenSubject(tokenResult.access_token) === saved[LAST_SUBJECT_KEY]) {
+      await chrome.storage.session.set({
+        [ACCESS_TOKEN_KEY]: tokenResult.access_token,
+        [ACCESS_TOKEN_EXPIRY_KEY]: Date.now() + tokenResult.expires_in * 1000,
+      });
+    }
+    return { ok: true, risk };
+  } catch (error) {
+    if (error.status === 401) {
+      // Signed in again but without the one-time code: counts as failed.
+      return { ok: false, error: error.message, risk: await report(await getAccessToken(), false) };
+    }
+    throw error;
+  }
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -592,6 +651,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         });
       },
     );
+    return true;
+  }
+
+  if (message?.type === 'risk-step-up') {
+    if (!senderOrigin || !ALLOWED_PORTAL_ORIGINS.has(senderOrigin) || typeof message.session_id !== 'string') {
+      sendResponse({ ok: false, error: 'Invalid step-up request.' });
+      return false;
+    }
+    stepUpSession(message.session_id).then(sendResponse, (error) => {
+      console.error('Step-up re-authentication failed.', error);
+      sendResponse({ ok: false, error: error instanceof Error ? error.message : 'Step-up failed.' });
+    });
     return true;
   }
 

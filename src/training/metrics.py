@@ -39,3 +39,14 @@ def auc(genuine, impostor):
     below = np.searchsorted(sorted_genuine, impostor, side="left")
     ties = np.searchsorted(sorted_genuine, impostor, side="right") - below
     return float((below.sum() + 0.5 * ties.sum()) / (genuine.size * impostor.size))
+
+
+def threshold_at_far(impostor, target=0.05):
+    """Highest threshold whose FAR on ``impostor`` is at most ``target``."""
+    impostor = np.sort(np.asarray(impostor, dtype=float))
+    if not impostor.size:
+        raise ValueError("threshold_at_far needs impostor scores")
+    k = int(np.floor(target * impostor.size))
+    if k >= impostor.size:
+        return float("inf")
+    return float(np.nextafter(impostor[k], -np.inf))

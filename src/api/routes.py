@@ -19,8 +19,10 @@ from pydantic import (
 )
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
-from .auth import require_authorized_user
+from .auth import require_authorized_claims, require_authorized_user
 from .settings import resolve_repository_path
+from ..data.risk_store import DatabaseRiskStore
+from ..risk.service import RiskService
 from ..data.database import (
     database_configured,
     export_telemetry as db_export_telemetry,
@@ -146,7 +148,7 @@ class TelemetryPayload(FeatureModel):
 def receive_telemetry(
     payload: TelemetryPayload,
     user_id: str = Depends(require_authorized_user),
-) -> dict[str, str]:
+) -> dict[str, object]:
     record: dict[str, object] = {
         **payload.model_dump(mode="json"),
         "user_id": user_id,
@@ -178,7 +180,118 @@ def receive_telemetry(
                 detail="Unable to persist the telemetry record.",
             ) from error
 
-    return {"status": "accepted"}
+    response: dict[str, object] = {"status": "accepted"}
+    risk = _score_window(user_id, payload)
+    if risk is not None:
+        response["risk"] = risk
+    return response
+
+
+# --------------------------------------------------------------------------
+# Risk (scoring, risk state and protection action per session)
+# --------------------------------------------------------------------------
+def _risk_service() -> RiskService | None:
+    return RiskService(DatabaseRiskStore()) if database_configured() else None
+
+
+def _require_risk_service() -> RiskService:
+    service = _risk_service()
+    if service is None:
+        raise HTTPException(status_code=503, detail="Risk scoring needs DATABASE_URL.")
+    return service
+
+
+def _score_window(user_id: str, payload: TelemetryPayload) -> dict[str, object] | None:
+    """Risk decision for one window; never fails the telemetry upload."""
+    try:
+        service = _risk_service()
+        if service is None:
+            return None
+        return service.process_window(
+            user_id,
+            str(payload.session_id),
+            payload.keyboard_features.model_dump(),
+            payload.mouse_features.model_dump(),
+        )
+    except Exception:  # noqa: BLE001 - scoring must not lose the telemetry
+        LOGGER.exception("Risk scoring failed for session %s.", payload.session_id)
+        return None
+
+
+# Set to true by the Auth0 post-login Action when the sign-in asked for a
+# step-up and the one-time code was entered (see docs/risk-engine.md).
+STEP_UP_MFA_CLAIM = "https://zerokey/mfa"
+
+
+class SessionReference(FeatureModel):
+    session_id: UUID
+
+
+class StepUpOutcome(SessionReference):
+    passed: bool
+
+
+@router.post("/risk/step-up")
+def risk_step_up(
+    body: StepUpOutcome,
+    claims: dict = Depends(require_authorized_claims),
+) -> dict[str, object]:
+    """Report a step-up re-authentication.
+
+    ``passed`` only counts with an access token issued after the step-up was
+    requested, with the MFA claim (unless STEP_UP_REQUIRE_MFA=false) and for
+    the session owner. A failed step-up makes the session CRITICAL (soft
+    block).
+    """
+    service = _require_risk_service()
+    issued = claims.get("iat")
+    issued_at = datetime.fromtimestamp(issued, tz=timezone.utc) if issued else None
+    require_mfa = os.getenv("STEP_UP_REQUIRE_MFA", "true").strip().lower() != "false"
+    try:
+        return service.step_up(
+            claims["sub"], str(body.session_id), body.passed, issued_at,
+            mfa=claims.get(STEP_UP_MFA_CLAIM) is True, require_mfa=require_mfa,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except PermissionError as error:
+        raise HTTPException(status_code=401, detail=str(error)) from error
+
+
+@router.post("/risk/honeypot")
+def risk_honeypot(
+    body: SessionReference,
+    user_id: str = Depends(require_authorized_user),
+) -> dict[str, object]:
+    return _require_risk_service().honeypot(user_id, str(body.session_id))
+
+
+@router.get("/risk/session/{session_id}")
+def risk_session(
+    session_id: UUID,
+    _: str = Depends(require_authorized_user),
+) -> dict[str, object]:
+    current = _require_risk_service().current(str(session_id))
+    if current is None:
+        raise HTTPException(status_code=404, detail="No risk decisions for this session yet.")
+    return current
+
+
+@router.get("/risk/sessions")
+def risk_sessions(
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    _: str = Depends(require_authorized_user),
+) -> list[dict[str, object]]:
+    return _require_risk_service().store.list_sessions(limit)
+
+
+@router.get("/risk/events")
+def risk_events(
+    session_id: UUID | None = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    _: str = Depends(require_authorized_user),
+) -> list[dict[str, object]]:
+    return _require_risk_service().store.list_events(session_id, limit)
 
 
 @router.get("/telemetry/recent")

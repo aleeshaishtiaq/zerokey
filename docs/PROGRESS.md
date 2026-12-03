@@ -4,19 +4,70 @@ Newest entry first. Every chat adds an entry here at the end of its task
 (see `AGENTS.md`). Keep entries short: who, what, what is still open.
 
 ## Open items
-- [ ] **Full model training on zip v8 (Azka)** — final data for the 9-10 Dec
-  evaluation. Follow `AGENTS.md` > "Model training (Azka)" steps 1-9: UB and
-  live grids, live fusion, choose on calibration, thresholds (`t_eer`,
-  `t_strict`), save the final models, write `docs/model-results.md`.
-  Target: results by 1-2 Dec.
-- [ ] Optional: more live data on 30 Nov (Areeba, Aleesha) to improve the
-  models; Areeba rebuilds with the same command and sends a new zip, Azka
-  reruns without code changes.
-- [ ] Optional but strong for the evaluation: **live round 2** (test) on
-  3-4 Dec, about 30 min typing + 20 min mouse per member; rebuild with
-  `--live-test-from <first day of round 2>` and rerun.
-- [ ] Iteration 3: scoring in the backend, risk states from the saved
-  thresholds ("Risk decision contract" in `AGENTS.md`), dashboard.
+- [x] Final model training on data v9 (3 members, new-day test) - done
+  2 Dec (Areeba), results in `docs/model-results.md`.
+- [x] BERT comparison (supervisor): BERT-mini on Colab CPU, live data, done
+  2 Dec; behind Random Forest (keyboard test EER 0.241 vs 0.133). See
+  `docs/model-results.md` section 9.
+- [ ] Before the demo: L03 (Azka) needs more mouse data for a usable mouse
+  model (only 48 windows with 3+ strokes).
+- [ ] **Iteration 3 go-live (next person, in this order).** Code is ready in
+  branch `feature/final-models-and-risk-engine`; details in
+  `docs/risk-engine.md`.
+  1. Run the checks: `..\.venv\Scripts\python.exe -m pytest tests -q` and
+     the flake8 command from `AGENTS.md` (3 Dec: 105 passed, 3 skipped).
+  2. Push the branch, open the PR into `develop`, wait for CI, **Squash and
+     merge** (CD deploys the API to Vercel).
+  3. Upload the models (needs `DATABASE_URL` in `.env`):
+     `..\.venv\Scripts\python.exe -m src.risk.upload_models --models data\processed\models\api\v9`
+     (6 lines "uploaded ... model for ..."). Only adds rows to the new table
+     `risk_models`; nothing else changes.
+  4. Step-up: do **not** do the Auth0 MFA setup (see the next item). Until
+     the ZeroKey TOTP step-up exists, set `STEP_UP_REQUIRE_MFA=false` in the
+     Vercel project's Environment Variables and redeploy, otherwise every
+     step-up fails and even the real user gets "Session ended".
+  5. Reload the extension (must show 1.7.0) and refresh the portal. After about
+     a minute of typing the risk chip appears in the bottom-right corner.
+  6. Aleesha: add `data-zerokey-sensitive` to every sensitive portal control
+     (submit, delete, export, transfer). Keep the portal address the same.
+- [ ] **Step-up with ZeroKey's own TOTP code (decided 3 Dec, replaces Auth0
+  MFA).** Why: the Auth0 trial ends around 4-5 Dec; the tenant then falls back
+  to the Free plan (Google sign-in keeps working, the Auth0 domain, client ID,
+  audience and user IDs stay the same, so the models stay valid), but MFA /
+  one-time password is a paid feature and may stop working before the demo.
+  A fresh Google sign-in alone is weak (one click on the user's laptop).
+  TOTP (RFC 6238, the 6-digit authenticator-app code used by GitHub, AWS,
+  Google) checked by our API needs no Auth0 plan. In the report: "the demo
+  checks a standard TOTP in the ZeroKey backend; in an enterprise the same
+  step-up calls the company's MFA (Okta, Entra or Auth0 MFA)".
+  To build (about 2-3 hours):
+  1. API: table `risk_totp` (user_id, secret encrypted with a key from the env
+     var `TOTP_ENCRYPTION_KEY`, last used time step); TOTP check with the
+     standard library only (hmac, hashlib, base64; 30 s steps, +-1 step);
+     a code works only once; 5 wrong codes in a session -> CRITICAL.
+  2. API: `POST /api/risk/step-up` takes `{session_id, code}` (session owner
+     only); right code -> LOW, wrong 5 times or cancel -> CRITICAL. Drop the
+     Auth0 MFA claim check (`STEP_UP_REQUIRE_MFA`, `https://zerokey/mfa`).
+  3. Enrolment script `python -m src.risk.enroll_totp --user <id>`: creates the
+     secret, stores it, prints the `otpauth://` link / setup key for Google
+     Authenticator ("Enter a setup key"). Each member enrols once.
+  4. Extension `risk.js`: the HIGH dialog asks for the 6-digit code (input +
+     Verify / Cancel) instead of opening the Auth0 sign-in; `background.js`
+     sends the code; remove the Auth0 step-up sign-in.
+  5. Tests for the TOTP check (RFC 6238 test vectors), one-time use, lockout,
+     the endpoint and the dialog; update `docs/risk-engine.md`.
+- [ ] Dashboard: show `GET /api/risk/sessions` and `GET /api/risk/events`
+  (state, action, confidence per session).
+- [ ] Rehearsal (one day before the demo, on the demo laptop, L01 account):
+  L01 types 2-3 min -> chip stays LOW; another member types on L01's account
+  -> HIGH within about 2 min (offline replay: 6-13 windows) -> step-up fails
+  for them -> "Session ended". Also check VERY_HIGH disables and blurs the
+  `data-zerokey-sensitive` controls. If L01 is wrongly flagged on that
+  laptop, give 20-30 min of L01 typing there and retrain (`finalize` +
+  `forest_export` + `upload_models`).
+- [ ] Report: update section 5.5 (Loss of Privileges now disables **and
+  blurs** sensitive controls), the model choice (Random Forest everywhere)
+  and the results from `docs/model-results.md`.
 - [ ] Later: profile clustering + gatekeeper / step-up flow from
   `docs/input-profiles-design.md` (max 7 profiles, removal only after 1 year
   unused, 8th profile -> admin review).
@@ -39,6 +90,86 @@ rows on Aleesha's device ID) was saved under Areeba's account, so it is valid
 training data.
 
 ## Log
+
+### 2026-12-03 - Areeba
+- Live keyboard final model switched to Random Forest (tied with MLP on
+  calibration; one method everywhere). Test EER 0.133.
+- Risk agent, first part (`src/risk/`): `forest_export.py` writes each Random
+  Forest as plain JSON and `forest_scorer.py` scores it without scikit-learn
+  (same numbers as scikit-learn, about 0.2 ms per window), so the API stays
+  small enough for Vercel. `agent.py` maps 1-minute decisions to LOW /
+  MEDIUM / HIGH / VERY_HIGH / CRITICAL with the user's own thresholds
+  (`t_eer`, `t_strict`, new `t_very_high`) and gives CONTINUE / MONITOR /
+  STEP_UP / LOSS_OF_PRIVILEGES / SOFT_BLOCK plus a confidence value. A model
+  with calibration EER above 0.35 is not used (today L03 mouse).
+- Offline replay of the 1 Dec test sessions (`python -m src.risk.replay`):
+  L01's own sessions never reach HIGH; other members typing on L01's account
+  reach HIGH after 6-13 windows (1.5-3 minutes) in 9 of 10 sessions. Overall
+  2 / 12 genuine sessions got a step-up (both L02), 21 / 24 impostor sessions
+  reached HIGH.
+- Backend risk API: `POST /api/telemetry` now also returns `risk` (state,
+  action, confidence) for users with uploaded models; new
+  `POST /api/risk/step-up` (pass only counts with a token issued after the
+  step-up was asked), `POST /api/risk/honeypot`, `GET /api/risk/session/{id}`,
+  `GET /api/risk/sessions`, `GET /api/risk/events`. Tables `risk_models`,
+  `risk_sessions`, `risk_events` are created on first use (nothing deleted).
+  Models are uploaded with `python -m src.risk.upload_models --models
+  data/processed/models/api/v9`. Risk scoring never blocks a telemetry
+  upload. Tests: `tests/test_risk_agent.py`, `test_risk_export.py`,
+  `test_risk_api.py`.
+- Extension 1.7.0 (`extension/risk.js`): status chip with risk and
+  confidence; HIGH -> "Verify it's you" step-up (fresh Auth0 sign-in with the
+  one-time code); VERY_HIGH -> every `data-zerokey-sensitive` control disabled
+  and blurred silently, no dialog (team decision 3 Dec: blur added back, report
+  section 5.5 to be updated); CRITICAL -> "Session ended"
+  notice, no more input, collection stopped (report UC-08). Step-up pass needs the
+  `https://zerokey/mfa` claim from the Auth0 Action, the same account and a
+  new token; cancel / no code / other account = CRITICAL.
+- Setup and go-live order: `docs/risk-engine.md` (Auth0 MFA + Action, model
+  upload, deploy API before reloading the extension).
+- Next: dashboard (risk sessions and events), Auth0 setup, rehearsal.
+
+### 2026-12-02 - Areeba
+- Final model training on data v9: export of 2 Dec (5,285 rows), L01, L02
+  and L03 (Azka, new). Test = 1 Dec 12:00 onwards (a new day); built with
+  `--live-test-from 2026-12-01T12:00`.
+- Compared one-class (One-Class SVM, Isolation Forest, Autoencoder) with
+  binary models (Random Forest, MLP) in `src/training/classifiers.py`.
+  Binary models win clearly: UB keyboard test EER 0.141 vs 0.231, live
+  keyboard 0.133 vs 0.257, live mouse 0.227 vs 0.352; UB keeps the gain on
+  unseen impostors (0.144).
+- `run_grid.py`: binary models, train EER (overfitting check), FRR at FAR 5%,
+  unseen-impostor EER, `--split-mode random` (supervisor's 70/15/15 split,
+  only for comparison). `fuse_live.py` and `finalize.py` take binary models;
+  `finalize.py` also saves `t_far5`.
+- Final models: Random Forest everywhere. UB RF all21 / RF mouse27; live RF
+  all15 (keyboard, test EER 0.133; tied with MLP on calibration, RF chosen to
+  keep one method), RF mouse27 >= 3 strokes (mouse). Fusion did not help, so keyboard first, mouse
+  only for minutes without typing.
+- BERT notebook for Colab: `notebooks/bert_finetune.ipynb` +
+  `src/training/export_for_colab.py` (anonymised data zip).
+- `AGENTS.md` "Model training" rewritten for v9.
+- BERT-mini (Colab, CPU): live keyboard test EER 0.241, mouse 0.369;
+  behind Random Forest.
+- Open: L03 mouse data, Iteration 3 (small risk engine).
+
+### 2026-11-29 (night) — Areeba
+- Full model training on zip v8 (UB + live), all steps of "Model training"
+  in `AGENTS.md`. Results and commands: `docs/model-results.md`.
+- New scripts: `src/training/run_grid.py` (fits each user model once, all
+  decision lengths, UB or live), `src/training/fuse_live.py` (keyboard +
+  mouse z-score fusion on live), `src/training/finalize.py` (saves final
+  models with `t_eer` / `t_strict` and a model card). `train_ub.py` got
+  `--source {ub,live}` and `best_by_calibration_eer` in its summary.
+- Chosen (1-minute decisions): UB keyboard all21 One-Class SVM test EER
+  0.231; UB mouse mouse27 One-Class SVM, >= 3 strokes, 0.412; live keyboard
+  all15 Isolation Forest 0.320; live mouse mouse27 Isolation Forest, >= 3
+  strokes, 0.208; live fused 0.283 with a decision every minute.
+- Final models (gitignored): `data/processed/models/final/{ub,live}/`; full
+  grids: `data/processed/models/grid/v8/`.
+- `AGENTS.md`: threshold wording fixed (higher score = less like the user).
+- Open: live test is same-session (optimistic) and live mouse has the mouse
+  vs touchpad confound; live round 2 would give an honest test.
 
 ### 2026-11-29 (evening) — Areeba
 - Live data collection done for this round: 29 Nov three sessions per member

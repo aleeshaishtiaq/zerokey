@@ -3,8 +3,8 @@
 ZeroKey is a Final Year Project (NUCES Islamabad): a Chrome extension for
 continuous post-login authentication. It collects privacy-preserving keyboard
 and mouse feature summaries on an enterprise demo portal, stores them through a
-FastAPI API in Supabase Postgres, shows them on a security dashboard, and will
-train per-user One-Class SVM models.
+FastAPI API in Supabase Postgres, shows them on a security dashboard, and
+trains per-user behaviour models (one-class and binary).
 
 Team members work in separate chats, each with their own copy of this repo.
 Chats do not share memory, so this file and `docs/PROGRESS.md` are the shared
@@ -135,88 +135,66 @@ per split). No nulls, no IP, no window in two splits.
 - Raw UB mouse files contain the lab computer name, user name and IP address.
   Keep raw data in `data/raw/` only.
 
-## Model training (Azka)
-**Final run on training data zip v8 (built 29 Nov).** The team treats this
-data as final for the 9-10 Dec evaluation; more live data (30 Nov, or a
-round 2) is only used to improve it, with the same scripts.
+## Model training
+**Final run done on training data v9 (export of 2 Dec, built 2 Dec).**
+Results, commands and limitations: `docs/model-results.md`. Final models
+(gitignored): `data/processed/models/final/v9/<source>/<user>/`.
 
-### Data (zip v8, `data/processed/training/`)
+### Data (v9, `data/processed/training/`)
 | | train | calibration | test |
 |---|---|---|---|
 | UB keyboard, 148 users | 33,809 | 8,277 | 20,506 |
 | UB mouse, 145 users | 8,722 | 2,260 | 5,605 |
-| Live keyboard, L01 + L02 | 524 | 173 | 167 |
-| Live mouse, L01 + L02 | 572 | 188 | 184 |
-Keyboard 21 features, mouse 27, in UB and live. Live = extension 1.6.x data
-of 28-29 Nov (L01 Areeba 6 sessions, L02 Aleesha 5 sessions, L02 touchpad
-only), split inside every session 60 / 20 / 20 in time order. UB is
-unchanged since v6.
+| Live keyboard, L01 + L02 + L03 | 1,414 | 460 | 706 |
+| Live mouse, L01 + L02 + L03 | 1,321 | 422 | 512 |
+Live = extension 1.6.x data from 28 Nov (L01 Areeba, L02 Aleesha, L03 Azka).
+Test = every live window from 1 Dec 12:00 PKT on (a new day); earlier
+sessions are 75 / 25 train / calibration. Build command:
+`python -m src.data_pipeline.prepare_training_windows --skip-ub --live-file <export> --live-from 2026-11-28 --live-require-v2 --live-test-from 2026-12-01T12:00`.
 
 ### Fixed rules
-1. **Micro model = per user, per modality**, fitted on that user's `train`
-   windows only. Users without mouse data (UB 021, 049, 127) get a keyboard
-   model only; leave them out of mouse averages.
-2. **Calibration** chooses everything: thresholds, feature set, decision
-   length, minimum strokes, fusion weights, and the final model. **Test is only
-   read once, for the chosen configuration.** Never pick by test EER.
-3. **Impostors** = other users of the same source and split (UB vs UB, live
-   vs live: L01 vs L02). Never UB windows against live users.
-4. **Scaling** is fitted on `train` only (per user, or use `_normalized`).
-5. Fixed seeds (`random_state=42`) and the exact commands go into the run
-   config, so every number can be reproduced.
+1. **Per user, per modality** models. One-class models (`ocsvm`, `iforest`,
+   `autoencoder`, `models.py`) learn from the user's `train` windows only;
+   binary models (`rf`, `mlp`, `classifiers.py`) also learn from a fixed half
+   of the other users' `train` windows, and are also tested on the other half
+   ("unseen impostors").
+2. **Calibration** (= validation set) chooses everything: feature set, model,
+   decision length, minimum strokes, fusion weights and thresholds, by mean
+   calibration EER. **Test is read once.** Never pick by test EER.
+3. **Impostors** = other users of the same source and split. Never UB windows
+   against live users.
+4. Scaling is fitted on `train` only; fixed seeds (`42`); every run folder
+   keeps `config.json` and `run.log`.
+5. The main result is the time split (new day / later session). The random
+   70/15/15 split (`--split-mode random`) is only a comparison.
 
-### Steps
-1. **Setup:** `git pull` on `develop`; unpack zip v8 as its README says;
-   `pip install -r requirements-training.txt`.
-2. **UB grid** (`python -m src.training.train_ub`), one run with the current
-   code: models `ocsvm`, `iforest`, `autoencoder`; keyboard sets `abs10`,
-   `all15`, `abs10_v2`, `all21`; mouse sets `mouse5`, `mouse15`, `mouse27`;
-   `--decision-windows 1` and `4` (1 minute); mouse also `--min-strokes 0`
-   and `2`. Save each run folder.
-3. **Live grid:** add `--source live` to `train_ub` (or a `train_live.py`
-   that reuses its functions; `load_splits` is hard-coded to `"ub"` today).
-   Same grid as UB. With 2 users, also report the number of test decisions
-   per user, because single numbers move a lot.
-4. **Fusion (live only):** turn each modality's score into a per-user
-   z-score with that user's calibration genuine scores (mean / std). One
-   1-minute decision = mean of the z-scores of the last 4 windows of the
-   session, keyboard and mouse together (mouse only if it passes the minimum
-   strokes). Compare fused vs keyboard-only vs mouse-only; the fusion weight
-   (equal, or keyboard-heavy) is chosen on calibration.
-5. **Choose the final configuration per modality (and fused)** by mean
-   calibration EER; then report its test EER, AUC, FAR, FRR, coverage and
-   number of decisions. Keep the full grid as a table.
-6. **Thresholds for the risk engine** (calibration only, per user):
-   `t_eer` = score where FAR = FRR; `t_strict` = score below which only 1% of
-   that user's genuine calibration decisions fall. Higher score = more
-   genuine. Proposed mapping (team to confirm in Iteration 3): score >=
-   `t_eer` CONTINUE; one decision below `t_eer` MONITOR; two in a row below
-   `t_eer` STEP_UP; below `t_strict` twice in a row SHADOW (logged, see
-   "Risk decision contract"); LOSS_OF_PRIVILEGES / TERMINATE after a failed
-   step-up.
-7. **Save the final models** (gitignored), one file per user and modality:
-   `data/processed/models/final/<source>/<subject_id>/<modality>.joblib` with
-   the scaler, the fitted model, the feature list, `t_eer`, `t_strict`,
-   decision windows, minimum strokes, code commit and data zip version, plus a
-   `model_card.json` next to it. Fit on `train` only (thresholds come from
-   calibration, so the model must not see it). Also measure the time to score
-   one window.
-8. **Write `docs/model-results.md`** (no user IDs or IP addresses): UB and
-   live grids, chosen configurations, per-user live results, fusion, speed,
-   and limitations: only 2 live users; live data from 2 days; live test is
-   from the same sessions as train (optimistic) until a round 2; L02 is
-   touchpad and L01 mouse (part of the difference may be the device); UB mouse
-   windows have little movement; relative keyboard features did not help.
-9. Add a `docs/PROGRESS.md` entry with the headline numbers, then commit,
-   push and give the PR text (see "End of every task").
+### Final choice (1-minute decisions)
+| Source / modality | Model | Test EER |
+|---|---|---|
+| UB keyboard | Random Forest, all21 | 0.141 |
+| UB mouse (>= 3 strokes) | Random Forest, mouse27 | 0.328 |
+| Live keyboard | Random Forest, all15 | 0.133 |
+| Live mouse (>= 3 strokes) | Random Forest, mouse27 | 0.227 |
+Random Forest everywhere (live keyboard: MLP and Random Forest were tied on
+calibration; Random Forest chosen to keep one method). Risk engine: use the
+keyboard model when the minute has typing, the mouse model only otherwise
+(fusion did not help on calibration).
 
-### If more data comes
-- New live data (for example 30 Nov): Areeba exports, rebuilds with the same
-  command (`--live-from 2026-11-28 --live-require-v2`) and sends a new zip;
-  rerun steps 3-8 without code changes.
-- Round 2 after a gap: rebuild with `--live-test-from <first day of round 2>`
-  (round 1 then becomes 75 / 25 train / calibration per session) and rerun;
-  that becomes the main live result.
+### Thresholds (in every `.joblib` and `model_card.json`)
+Higher score = less like the user; accept when score <= threshold.
+`t_eer` = FAR = FRR on calibration; `t_far5` = at most 5% impostor
+calibration decisions accepted; `t_strict` = 99th percentile of the user's
+genuine calibration scores. Proposed mapping (team to confirm in Iteration 3):
+score <= `t_eer` CONTINUE; one decision above `t_eer` MONITOR; two in a row
+above `t_eer` STEP_UP; above `t_strict` twice in a row LOSS_OF_PRIVILEGES /
+STEP_UP (see "Risk decision contract").
+
+### Rerun
+`run_grid` (grids, `--models`, `--split-mode`), `fuse_live` (fusion),
+`finalize` (final models), `export_for_colab` + `notebooks/bert_finetune.ipynb`
+(BERT comparison on Colab). Exact commands: `docs/model-results.md`.
+UB final models are about 800 MB, so they are not kept; rerun `finalize` if
+needed.
 
 ## Risk decision contract (until the Shadow Environment exists)
 The Shadow Environment is built later. Until then, any component that maps a
