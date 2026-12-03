@@ -29,8 +29,12 @@ Newest entry first. Every chat adds an entry here at the end of its task
      step-up fails and even the real user gets "Session ended".
   5. Reload the extension (now 1.8.0) and refresh the portal. After about
      a minute of typing the risk chip appears in the bottom-right corner.
-  6. Aleesha: add `data-zerokey-sensitive` to every sensitive portal control
-     (submit, delete, export, transfer). Keep the portal address the same.
+  6. (Done 3 Dec, Azka for Aleesha, branch `fix/portal-sensitive-controls`.)
+     `data-zerokey-sensitive` is on the portal's sensitive controls: Export
+     customer data, Export CSV, Delete customer, Save changes (customer),
+     Save status (ticket), Create ticket, Save profile. Not on sign-out,
+     telemetry consent, navigation, view or refresh buttons. Check after the
+     merge that Vercel `zerokey-2fvk` deployed the new portal.
 - [ ] **Step-up with ZeroKey's own TOTP code (decided 3 Dec, replaces Auth0
   MFA).** Code done 3 Dec (Azka, branch `feature/totp-step-up`, see Log).
   **Go-live order (a and b before the merge, otherwise the code check answers
@@ -102,6 +106,14 @@ rows on Aleesha's device ID) was saved under Areeba's account, so it is valid
 training data.
 
 ## Log
+
+### 2026-12-03 (late) — Azka
+- Portal (`frontend/index.html`, `frontend/script.js`): `data-zerokey-sensitive`
+  on the 7 controls that export or change data (list in Open items, go-live
+  step 6). Dialog buttons are created later by `script.js`; `extension/risk.js`
+  still blocks their clicks at VERY_HIGH (capture listener), only the blur
+  applies to controls on the page at that moment.
+- `docs/azka-report.md`: plain-language status in Roman Urdu for the team.
 
 ### 2026-12-03 — Azka
 - Go-live steps 3-5 done: `STEP_UP_REQUIRE_MFA=false` in Vercel (`zerokey`

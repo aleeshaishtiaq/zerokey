@@ -62,7 +62,7 @@ Aakhri update: 3 Dec 2026, raat (TOTP code ke baad)
 
 | Masla / note | Haalat |
 |---|---|
-| Portal mein kisi button par `data-zerokey-sensitive` nahi laga (frontend mein 0 jagah). Is liye VERY_HIGH par bhi koi button band ya blur nahi hoga. | Aleesha ka kaam, baaqi |
+| Portal ke 7 sensitive buttons par `data-zerokey-sensitive` laga diya (Azka ne, Aleesha ki jagah; branch `fix/portal-sensitive-controls`). Merge ke baad portal deploy check karna hai. | PR baaqi |
 | PR #36 setup se pehle merge ho gaya; phir key aur enroll kar liye (koi nuqsan nahi hua). Aage: setup ke qadam merge se pehle. | Hal ho gaya |
 | `TOTP_ENCRYPTION_KEY` kabhi na badlein; badli to sab ko dobara enroll karna hoga. Pehli key chat mein aa gayi thi, is liye nayi banayi gayi. | Note |
 | Areeba ki purani branch par `PROGRESS.md` ke kuch badlaav `git stash` mein hain (aur `..\areeba_progress_backup.patch`). | Areeba baad mein dekhe |
@@ -95,8 +95,11 @@ Aakhri update: 3 Dec 2026, raat (TOTP code ke baad)
 - [ ] Zip `zerokey_for_azka.zip` Downloads se delete karna.
 
 ### Aleesha
-- [ ] Portal ke sensitive buttons (submit, delete, export, transfer) par
-  `data-zerokey-sensitive` lagana. Portal ka address na badle.
+- [x] Portal ke sensitive buttons par `data-zerokey-sensitive` (Azka ne kar
+  diya, 3 Dec): Export customer data, Export CSV, Delete customer, Save
+  changes, Save status, Create ticket, Save profile. Sign out, consent, view
+  aur refresh buttons jaan boojh kar nahi.
+- [ ] PR review + Google Authenticator enroll (agar baaqi ho).
 
 ### Areeba
 - [ ] Report section 5.5 (Loss of Privileges: band + blur), model ka chunav
