@@ -8,6 +8,7 @@ import { DevicesPage } from './pages/DevicesPage';
 import { EmployeeReportPage } from './pages/EmployeeReportPage';
 import { EmployeeDetailsPage } from './pages/EmployeeDetailsPage';
 import { EmployeesPage } from './pages/EmployeesPage';
+import { LiveRiskPage } from './pages/LiveRiskPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { SessionInvestigationPage } from './pages/SessionInvestigationPage';
 import { SessionsPage } from './pages/SessionsPage';
@@ -24,6 +25,7 @@ export default function App() {
             <Route path="devices" element={<DevicesPage />} />
             <Route path="sessions" element={<SessionsPage />} />
             <Route path="telemetry" element={<TelemetryPage />} />
+            <Route path="risk" element={<LiveRiskPage />} />
             <Route path="sessions/:id" element={<SessionInvestigationPage />} />
             <Route path="alerts" element={<AlertsPage />} />
             <Route path="reports" element={<ReportsPage />} />

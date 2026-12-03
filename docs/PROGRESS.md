@@ -72,8 +72,9 @@ Newest entry first. Every chat adds an entry here at the end of its task
      sends the code; remove the Auth0 step-up sign-in.
   5. Tests for the TOTP check (RFC 6238 test vectors), one-time use, lockout,
      the endpoint and the dialog; update `docs/risk-engine.md`.
-- [ ] Dashboard: show `GET /api/risk/sessions` and `GET /api/risk/events`
-  (state, action, confidence per session).
+- [x] Dashboard: "Live Risk" page (`dashboard/src/pages/LiveRiskPage.tsx`,
+  route `/risk`) shows `GET /api/risk/sessions` and `GET /api/risk/events`
+  (state, action, confidence, notes per session) - done 4 Dec (Azka).
 - [ ] Rehearsal (one day before the demo, on the demo laptop, L01 account):
   L01 types 2-3 min -> chip stays LOW; another member types on L01's account
   -> HIGH within about 2 min (offline replay: 6-13 windows) -> step-up fails
@@ -106,6 +107,18 @@ rows on Aleesha's device ID) was saved under Areeba's account, so it is valid
 training data.
 
 ## Log
+
+### 2026-12-04 — Azka
+- Admin dashboard: new **Live Risk** page (sidebar link under Telemetry,
+  route `/risk`, `dashboard/src/pages/LiveRiskPage.tsx`). Count of sessions per
+  risk state, an alert box for HIGH / VERY HIGH / CRITICAL sessions, a table of
+  sessions (user, session, state, last action, "like the user" %, last note,
+  updated), and a timeline per session (click a row). Refreshes every 15 s.
+  Read only: uses `GET /api/risk/sessions?limit=50`, `GET /api/risk/events`
+  (`limit=500`, and `session_id` + `limit=200` for the timeline). Users are
+  shown shortened (`google …123456`); the full ID is in the tooltip.
+- Type check of the changed files is clean; `npm run build` in `dashboard/`
+  is the local check (CI builds it too).
 
 ### 2026-12-03 (late) — Azka
 - Portal (`frontend/index.html`, `frontend/script.js`): `data-zerokey-sensitive`

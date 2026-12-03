@@ -10,6 +10,7 @@ import {
   Users,
   Activity,
   Radio,
+  ShieldAlert,
 } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 
@@ -19,6 +20,7 @@ const nav = [
   { to: '/devices', label: 'Devices', icon: Laptop },
   { to: '/sessions', label: 'Sessions', icon: Activity },
   { to: '/telemetry', label: 'Telemetry', icon: Radio },
+  { to: '/risk', label: 'Live Risk', icon: ShieldAlert },
   { to: '/alerts', label: 'Alerts', icon: AlertTriangle },
   { to: '/reports', label: 'Security Reports', icon: FileText },
   { to: '/accounts', label: 'Account Management', icon: UserCog },
