@@ -80,8 +80,10 @@ Aakhri update: 3 Dec 2026, raat (TOTP code ke baad)
   Vercel + CD re-run, Azka / Areeba / Aleesha enroll (3 Dec raat).
 - [ ] **Qadam 5 ka test**: extension 1.8.0, HIGH tak type, pehle ghalat code
   ("Wrong code."), phir sahi code -> LOW.
-- [ ] **Qadam 6: Dashboard**: `GET /api/risk/sessions` aur
-  `GET /api/risk/events` se har session ka state, action aur confidence.
+- [x] **Qadam 6: Dashboard** (4 Dec): "Live Risk" page ban gaya (branch
+  `feature/risk-dashboard`). Sidebar mein Telemetry ke neeche link. Data
+  `GET /api/risk/sessions` aur `GET /api/risk/events` se: har session ka
+  state, action, confidence aur notes.
 - [ ] **Qadam 7: Rehearsal** (demo se ek din pehle, Areeba ke account aur demo
   wale laptop par):
   - Areeba 2-3 minute type kare -> LOW rahe.
@@ -147,3 +149,13 @@ Aakhri update: 3 Dec 2026, raat (TOTP code ke baad)
 - Purani extension 1.7.0 par HIGH ke baad "Session ended" aaya tha (Auth0
   wala purana step-up); ab 1.8.0.
 - Agla: apne account par step-up test, phir dashboard.
+- Report `docs/azka-report.md` mein, team ke liye (merge ho gayi).
+- Portal ke 7 sensitive buttons par `data-zerokey-sensitive` (PR merge ho
+  gaya). Agla: portal deploy check, VERY_HIGH par blur / band ka test.
+
+### 4 Dec 2026
+- Dashboard par **Live Risk** page: har risk state ke sessions ki ginti,
+  HIGH / VERY HIGH / CRITICAL ka alert box, sessions ki table, aur session
+  par click se timeline (LOW -> HIGH -> "wrong one-time code" -> LOW waghera).
+  Har 15 second mein refresh. Sirf dikhata hai, kuch badalta nahi.
+- Agla: dashboard PR merge, phir rehearsal (Qadam 7).
