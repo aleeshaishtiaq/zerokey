@@ -1,4 +1,4 @@
-"""Train and evaluate per-user models on the UB dataset, one modality at a time.
+"""Train and evaluate per-user models (UB or live), one modality at a time.
 
 Usage (from the repo root):
     python -m src.training.train_ub --modality keyboard
@@ -6,12 +6,14 @@ Usage (from the repo root):
     python -m src.training.train_ub --modality mouse --feature-sets mouse27 \
         --min-strokes 2 --decision-windows 4
     python -m src.training.train_ub --modality keyboard --users 10 --models ocsvm
+    python -m src.training.train_ub --source live --modality mouse --min-strokes 2
 
 Rules (AGENTS.md > "Model training"):
 - each user's model is fitted on that user's ``train`` windows only;
 - the threshold is chosen on ``calibration`` (point where FAR = FRR);
 - FAR / FRR at that threshold, EER and AUC are reported on ``test`` only;
-- impostors are the other UB users of the same split and modality.
+- impostors are the other users of the same source, split and modality
+  (UB vs UB, live vs live).
 UB subjects without mouse windows (021, 049, 127) are simply not in the mouse
 files, so they get a keyboard model only.
 
@@ -102,10 +104,10 @@ def summarize(rows):
     return summary
 
 
-def load_splits(data_dir, modality, features, max_users=None, min_strokes=None):
+def load_splits(data_dir, modality, features, max_users=None, min_strokes=None, source="ub"):
     """Return (users, splits, coverage); splits[split] = (X, user_ids, session_ids)."""
     loaded = {
-        split: load_split_with_sessions(data_dir, "ub", modality, split, features, min_strokes)
+        split: load_split_with_sessions(data_dir, source, modality, split, features, min_strokes)
         for split in SPLITS
     }
     # Only users with train windows get a model; other splits keep the same users.
@@ -122,7 +124,7 @@ def load_splits(data_dir, modality, features, max_users=None, min_strokes=None):
 
 
 def run(data_dir, output_dir, models, feature_sets, max_users=None, random_state=42,
-        modality="keyboard", min_strokes=None, decision_windows=1):
+        modality="keyboard", min_strokes=None, decision_windows=1, source="ub"):
     output_dir.mkdir(parents=True, exist_ok=True)
     per_user_rows = []
     summaries = []
@@ -130,7 +132,7 @@ def run(data_dir, output_dir, models, feature_sets, max_users=None, random_state
     for set_name in feature_sets:
         features = FEATURE_SETS[modality][set_name]
         users, splits, coverage = load_splits(
-            data_dir, modality, features, max_users, min_strokes,
+            data_dir, modality, features, max_users, min_strokes, source,
         )
         for model_name in models:
             started = time.time()
@@ -145,6 +147,7 @@ def run(data_dir, output_dir, models, feature_sets, max_users=None, random_state
             summary.update({
                 "model": model_name,
                 "feature_set": set_name,
+                "source": source,
                 "min_strokes": min_strokes or 0,
                 "decision_windows": decision_windows,
                 "test_window_coverage": coverage,
@@ -162,12 +165,12 @@ def run(data_dir, output_dir, models, feature_sets, max_users=None, random_state
             summaries.append(summary)
 
     write_outputs(output_dir, per_user_rows, summaries, models, feature_sets, random_state,
-                  modality, min_strokes, decision_windows)
+                  modality, min_strokes, decision_windows, source)
     return summaries
 
 
 def write_outputs(output_dir, per_user_rows, summaries, models, feature_sets, random_state,
-                  modality="keyboard", min_strokes=None, decision_windows=1):
+                  modality="keyboard", min_strokes=None, decision_windows=1, source="ub"):
     columns = [
         "model", "feature_set", "user_id", "train_windows",
         "calibration_genuine", "calibration_impostor", "test_genuine", "test_impostor",
@@ -183,8 +186,9 @@ def write_outputs(output_dir, per_user_rows, summaries, models, feature_sets, ra
 
     sets = FEATURE_SETS[modality]
     best = min(summaries, key=lambda item: item["test_eer_mean"])
+    chosen = min(summaries, key=lambda item: item["calibration_eer_mean"])
     config = {
-        "source": "ub",
+        "source": source,
         "modality": modality,
         "models": list(models),
         "feature_sets": {name: list(sets[name]) for name in feature_sets},
@@ -194,11 +198,13 @@ def write_outputs(output_dir, per_user_rows, summaries, models, feature_sets, ra
         },
         "scaling": "StandardScaler per user and model, fitted on that user's train windows",
         "threshold": "per user, where FAR = FRR on calibration",
-        "impostors": "other UB users of the same split and modality",
+        "impostors": f"other {source} users of the same split and modality",
         "min_strokes": min_strokes or 0,
         "decision_windows": decision_windows,
         "random_state": random_state,
         "best_by_test_eer": {"model": best["model"], "feature_set": best["feature_set"]},
+        # The choice for the final model: calibration only, test is not used to choose.
+        "best_by_calibration_eer": {"model": chosen["model"], "feature_set": chosen["feature_set"]},
     }
     with open(output_dir / "config.json", "w", encoding="utf-8") as handle:
         json.dump(config, handle, indent=2)
@@ -208,6 +214,8 @@ def parse_args(argv=None, modality=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     if modality is None:
         parser.add_argument("--modality", choices=sorted(FEATURE_SETS), required=True)
+    parser.add_argument("--source", choices=["ub", "live"], default="ub",
+                        help="ub (default) or live; impostors always come from the same source")
     parser.add_argument("--data-dir", type=Path, default=DEFAULT_DATA_DIR)
     parser.add_argument("--output-dir", type=Path, default=None)
     parser.add_argument("--models", nargs="+", choices=MODEL_NAMES, default=list(MODEL_NAMES))
@@ -240,7 +248,7 @@ def parse_args(argv=None, modality=None):
 def main(argv=None, modality=None):
     args = parse_args(argv, modality)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    output_dir = args.output_dir or DEFAULT_OUTPUT_ROOT / f"ub_{args.modality}" / stamp
+    output_dir = args.output_dir or DEFAULT_OUTPUT_ROOT / f"{args.source}_{args.modality}" / stamp
     output_dir.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(
         level=logging.INFO,
@@ -251,11 +259,12 @@ def main(argv=None, modality=None):
         ],
     )
     log.info(
-        "modality: %s  min strokes: %s  decision windows: %d  data: %s  output: %s",
-        args.modality, args.min_strokes or 0, args.decision_windows, args.data_dir, output_dir,
+        "source: %s  modality: %s  min strokes: %s  decision windows: %d  data: %s  output: %s",
+        args.source, args.modality, args.min_strokes or 0, args.decision_windows,
+        args.data_dir, output_dir,
     )
     run(args.data_dir, output_dir, args.models, args.feature_sets, args.users, args.seed,
-        args.modality, args.min_strokes, args.decision_windows)
+        args.modality, args.min_strokes, args.decision_windows, args.source)
     log.info("done: results in %s", output_dir)
 
 

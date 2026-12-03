@@ -426,6 +426,10 @@ function clearWindowFeatures() {
 }
 
 function sendWindowFeatures() {
+  if (globalThis.ZeroKeyRisk?.isBlocked()) {
+    clearWindowFeatures();
+    return;
+  }
   const hasActivity =
     mouseMoveCount > 0 || clickCount > 0 || keyDownCount > 0 || dwellTimes.length > 0;
 
@@ -497,6 +501,7 @@ function sendWindowFeatures() {
   sendToExtension({ type: 'telemetry-window', payload }).then(
     (response) => {
       if (response?.ok) {
+        globalThis.ZeroKeyRisk?.apply(response.risk ?? null, payload.session_id);
         if (response.public_ip_status === 'lookup_failed') {
           setCollectorStatus(
             'Feature summary accepted, but public IP lookup services could not provide an address.',
@@ -601,6 +606,14 @@ window.addEventListener('message', (event) => {
       },
     );
   }
+});
+
+globalThis.ZeroKeyRisk?.configure({
+  requestStepUp: (sessionId) => sendToExtension({ type: 'risk-step-up', session_id: sessionId }),
+  onBlocked: () => {
+    stopCollector();
+    setCollectorStatus('NOT COLLECTING: this session was blocked by ZeroKey.');
+  },
 });
 
 if (ALLOWED_PORTAL_ORIGINS.has(window.location.origin)) {

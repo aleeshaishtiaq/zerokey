@@ -15,12 +15,13 @@ def _jwks_client(domain: str) -> jwt.PyJWKClient:
     return jwt.PyJWKClient(f"https://{domain}/.well-known/jwks.json")
 
 
-def require_authorized_user(
+def require_authorized_claims(
     credentials: Annotated[
         HTTPAuthorizationCredentials | None,
         Depends(_bearer_scheme),
     ],
-) -> str:
+) -> dict:
+    """Verify the Auth0 token and return its claims (``sub``, ``iat``, ...)."""
     domain = os.getenv("AUTH0_DOMAIN", "").strip().removeprefix("https://").rstrip("/")
     audience = os.getenv("AUTH0_AUDIENCE", "").strip()
     allowed_subjects = {
@@ -76,4 +77,13 @@ def require_authorized_user(
             status_code=403,
             detail="This identity is not approved for the staging demo.",
         )
-    return subject
+    return claims
+
+
+def require_authorized_user(
+    credentials: Annotated[
+        HTTPAuthorizationCredentials | None,
+        Depends(_bearer_scheme),
+    ],
+) -> str:
+    return require_authorized_claims(credentials)["sub"]
