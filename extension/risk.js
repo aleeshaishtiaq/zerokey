@@ -3,7 +3,9 @@
 //
 //   LOW        CONTINUE            small status chip only
 //   MEDIUM     MONITOR             status chip turns amber
-//   HIGH       STEP_UP             "Verify it's you" dialog (sign-in + one-time code)
+//   HIGH       STEP_UP             "Verify it's you" dialog: 6-digit code of the
+//                                  user's authenticator app (TOTP); Cancel ends
+//                                  the session
 //   VERY_HIGH  LOSS_OF_PRIVILEGES  every [data-zerokey-sensitive] control is
 //                                  disabled and blurred silently; the rest of
 //                                  the page stays readable
@@ -50,6 +52,9 @@
       button { font: inherit; padding: 8px 16px; border: 0; border-radius: 6px;
         background: #1a73e8; color: #fff; cursor: pointer; }
       button[disabled] { opacity: .6; cursor: default; }
+      button.cancel { background: #e8eaed; color: #202124; margin-left: 8px; }
+      input { font: 20px/1.4 ui-monospace, monospace; letter-spacing: 6px; width: 9ch;
+        padding: 6px 10px; margin: 0 0 16px; border: 1px solid #dadce0; border-radius: 6px; }
       .error { color: #d93025; margin-top: 12px; }`;
     root.appendChild(style);
     return true;
@@ -128,34 +133,64 @@
       <div class="card" role="dialog" aria-modal="true">
         <h2>Verify it's you</h2>
         <p>Your recent typing and mouse use do not match your usual behaviour.
-        Sign in again and enter your one-time code to continue.</p>
-        <button type="button">Verify now</button>
+        Enter the 6-digit code from your authenticator app (ZeroKey) to continue.
+        Cancelling ends this session.</p>
+        <input type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6"
+          placeholder="000000" aria-label="6-digit code">
+        <div>
+          <button type="button" class="verify">Verify</button>
+          <button type="button" class="cancel">Cancel</button>
+        </div>
         <div class="error" hidden></div>
       </div>`;
-    const button = dialog.querySelector('button');
+    const input = dialog.querySelector('input');
+    const verify = dialog.querySelector('.verify');
+    const cancel = dialog.querySelector('.cancel');
     const error = dialog.querySelector('.error');
-    button.addEventListener('click', async () => {
+    const showError = (text) => {
+      error.textContent = text;
+      error.hidden = !text;
+    };
+    // The code is not behaviour: keep its keystrokes away from the collector.
+    for (const type of ['keydown', 'keyup', 'keypress', 'input']) {
+      input.addEventListener(type, (event) => {
+        event.stopPropagation();
+        if (type === 'keydown' && event.key === 'Enter') {
+          send(input.value.trim());
+        }
+      });
+    }
+    async function send(code) {
       if (stepUpRunning || typeof options.requestStepUp !== 'function') {
         return;
       }
+      if (code !== null && !/^[0-9]{6}$/.test(code)) {
+        showError('Enter the 6-digit code.');
+        return;
+      }
       stepUpRunning = true;
-      button.disabled = true;
-      button.textContent = 'Waiting for sign-in...';
+      verify.disabled = true;
+      cancel.disabled = true;
+      showError('');
       try {
-        const result = await options.requestStepUp(current.sessionId);
+        const result = await options.requestStepUp(current.sessionId, code);
         apply(result?.risk ?? null, current.sessionId);
-        if (!result?.ok && result?.error) {
-          error.textContent = result.error;
-          error.hidden = false;
+        if (!result?.ok && dialog) {
+          showError(result?.error || 'Verification failed.');
+          input.value = '';
         }
+      } catch (sendError) {
+        showError('Could not reach ZeroKey. Try again.');
       } finally {
         stepUpRunning = false;
         if (dialog) {
-          button.disabled = false;
-          button.textContent = 'Verify now';
+          verify.disabled = false;
+          cancel.disabled = false;
         }
       }
-    });
+    }
+    verify.addEventListener('click', () => send(input.value.trim()));
+    cancel.addEventListener('click', () => send(null));
     root.appendChild(dialog);
   }
 

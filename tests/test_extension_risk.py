@@ -1,4 +1,4 @@
-"""The extension passes the API risk decision on and runs the step-up."""
+"""The extension passes the API risk decision on and runs the step-up (TOTP code)."""
 
 import json
 import shutil
@@ -22,22 +22,36 @@ def test_telemetry_response_risk_reaches_the_portal(result):
     assert result["window_risk"] == {"risk_state": "HIGH", "action": "STEP_UP"}
 
 
-def test_step_up_asks_for_a_fresh_sign_in_and_reports_a_pass(result):
-    assert result["passed"]["ok"] is True
-    assert result["passed"]["risk"]["risk_state"] == "LOW"
-    params = result["passed_authorize"]
-    assert params["prompt"] == "login" and params["max_age"] == "0"
-    assert params["zerokey_step_up"] == "1"
+def test_step_up_sends_the_code_with_the_current_token(result):
+    assert result["passed"] == {"ok": True, "risk": {"risk_state": "LOW", "code_accepted": True}}
     report = result["passed_report"]
-    assert report["body"] == {"session_id": "s1", "passed": True}
-    assert report["auth"] == f"Bearer {result['new_token']}"
-    assert result["token_after"] == result["new_token"]
+    assert report["body"] == {"session_id": "s1", "code": "123456"}
+    assert report["auth"] == f"Bearer {result['token']}"
+    assert result["passed_sign_in"] is False  # no Auth0 sign-in any more
 
 
-def test_cancelled_step_up_is_reported_as_failed(result):
+def test_wrong_code_keeps_the_box_open_without_a_count(result):
+    assert result["wrong"]["ok"] is False
+    assert result["wrong"]["error"] == "Wrong code."
+    assert result["wrong"]["risk"]["risk_state"] == "HIGH"
+    assert result["last_try"]["error"] == \
+        "Wrong code. Last try: another wrong code ends this session."
+
+
+def test_not_enrolled_leaves_the_session_unchanged(result):
+    assert result["not_enrolled"] == {
+        "ok": False, "error": "no authenticator is set up for this account", "risk": None}
+
+
+def test_cancelled_step_up_is_reported_without_a_code(result):
     assert result["cancelled"]["ok"] is False
     assert result["cancelled"]["risk"]["risk_state"] == "CRITICAL"
-    assert result["cancelled_report"]["body"] == {"session_id": "s1", "passed": False}
+    assert result["cancelled_report"]["body"] == {"session_id": "s1"}
+
+
+def test_malformed_code_is_refused_before_the_api(result):
+    assert result["invalid"] == {"ok": False, "error": "Invalid step-up request."}
+    assert result["invalid_report"] is None
 
 
 @pytest.fixture(scope="module")
@@ -62,6 +76,20 @@ def test_very_high_disables_sensitive_controls_until_verified(ui):
     # Back to LOW: controls return to how the portal had them.
     assert ui["back_to_low"]["disabled"] == [False, True] and ui["back_to_low"]["blockers"] == 0
     assert ui["back_to_low"]["dialog"] is False
+
+
+def test_step_up_box_asks_for_the_authenticator_code(ui):
+    html = ui["box_html"]
+    assert 'autocomplete="one-time-code"' in html and 'maxlength="6"' in html
+    assert "Cancel" in html and "Verify" in html
+    assert ui["empty_code"] == {"open": True, "error": "Enter the 6-digit code.", "input": ""}
+    assert ui["wrong_code"] == {"open": True, "error": "Wrong code.", "input": ""}
+    assert ui["enter_sent"] is True
+    assert ui["right_code"]["open"] is False
+    assert ui["right_code"]["chip"] == "ZeroKey risk: LOW | 90% like you"
+    assert ui["right_code"]["keystroke_hidden"] is True  # code typing is not telemetry
+    # The empty code never reached the extension; Cancel sends no code.
+    assert ui["requests"] == [["s2", "000000"], ["s2", "123456"], ["s3", None]]
 
 
 def test_critical_blocks_the_page_for_good(ui):

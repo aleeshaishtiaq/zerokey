@@ -57,7 +57,10 @@ from datetime import datetime, timedelta, timezone  # noqa: E402
 
 import pytest  # noqa: E402
 
-from src.risk.service import RiskService  # noqa: E402
+from src.risk import totp  # noqa: E402
+from src.risk.service import (  # noqa: E402
+    ACCOUNT_FAILURE_LIMIT, FAILURE_WINDOW, MAX_CODE_ATTEMPTS, NotEnrolledError, RiskService,
+)
 
 KEYBOARD = {
     "dwell_time_ms_mean": 100.0, "dwell_time_ms_stddev": 20.0, "pp_latency_ms_mean": 200.0,
@@ -84,6 +87,30 @@ def tiny_model(user_id="auth0|u1"):
 class DictStore:
     def __init__(self, models):
         self.models, self.sessions, self.events = models, {}, []
+        self.totp = {}
+
+    def get_totp(self, user_id):
+        return dict(self.totp[user_id]) if user_id in self.totp else None
+
+    def put_totp(self, user_id, secret_encrypted):
+        self.totp[user_id] = {"secret_encrypted": secret_encrypted, "last_step": None,
+                              "failure_count": 0, "failure_window_start": None}
+
+    def add_totp_failure(self, user_id, now, window):
+        row = self.totp[user_id]
+        start = row["failure_window_start"]
+        if start is None or now - start >= window:
+            row["failure_window_start"], row["failure_count"] = now, 1
+        else:
+            row["failure_count"] += 1
+        return row["failure_count"]
+
+    def use_totp_step(self, user_id, step):
+        last = self.totp[user_id]["last_step"]
+        if last is not None and step <= last:
+            return False
+        self.totp[user_id]["last_step"] = step
+        return True
 
     def get_model_versions(self, user_id):
         return {m["modality"]: "v1" for m in self.models if m["user_id"] == user_id}
@@ -115,39 +142,126 @@ def test_service_not_enrolled_returns_none():
     assert service.process_window("auth0|u1", "s1", KEYBOARD, {}) is None
 
 
-def test_service_keeps_state_between_requests_and_steps_up():
+KEY = totp.new_encryption_key()
+SECRET = totp.generate_secret()
+
+
+@pytest.fixture
+def enrolled(monkeypatch):
+    monkeypatch.setenv(totp.KEY_ENV, KEY)
     store = DictStore([tiny_model()])
-    service = RiskService(store)
+    store.put_totp("auth0|u1", totp.encrypt_secret(SECRET))
+    return store
+
+
+def _code(moment):
+    return totp.code_at(SECRET, moment.timestamp())
+
+
+def test_service_keeps_state_between_requests_and_steps_up(enrolled):
+    service = RiskService(enrolled)
     results = _windows(service, 60, 5)
     assert results[-1]["risk_state"] == "LOW" and results[-1]["confidence_genuine"] == 1.0
     results = _windows(service, 300, 6, START + timedelta(minutes=5))
     assert results[-1]["action"] in ("STEP_UP", "LOSS_OF_PRIVILEGES")
-    requested = datetime.fromisoformat(store.sessions["s1"]["step_up_requested_at"])
-    with pytest.raises(PermissionError):
-        service.step_up("auth0|u1", "s1", True, requested - timedelta(minutes=1), mfa=True)
-    with pytest.raises(PermissionError):
-        service.step_up("auth0|u1", "s1", True, requested + timedelta(seconds=30), mfa=False)
-    passed = service.step_up("auth0|u1", "s1", True, requested + timedelta(seconds=30), mfa=True)
-    assert passed["risk_state"] == "LOW"
+    now = START + timedelta(minutes=7)
+    passed = service.step_up("auth0|u1", "s1", _code(now), now=now)
+    assert passed["risk_state"] == "LOW" and passed["code_accepted"] is True
+    assert "step_up_failures" not in enrolled.sessions["s1"]
     with pytest.raises(ValueError):
-        service.step_up("auth0|u1", "s1", True, requested + timedelta(minutes=1), mfa=True)
+        service.step_up("auth0|u1", "s1", _code(now), now=now)
 
 
-def test_step_up_by_another_account_is_critical():
-    store = DictStore([tiny_model()])
-    service = RiskService(store)
+def test_a_code_works_only_once(enrolled):
+    service = RiskService(enrolled)
+    now = START + timedelta(minutes=2)
     _windows(service, 300, 6)
-    requested = datetime.fromisoformat(store.sessions["s1"]["step_up_requested_at"])
-    result = service.step_up("auth0|other", "s1", True, requested + timedelta(seconds=30),
-                             mfa=True)
-    assert result["risk_state"] == "CRITICAL"
-    assert store.sessions["s1"]["user_id"] == "auth0|u1"
+    assert service.step_up("auth0|u1", "s1", _code(now), now=now)["risk_state"] == "LOW"
+    _windows(service, 300, 6, START + timedelta(minutes=3), session="s2")
+    reused = service.step_up("auth0|u1", "s2", _code(now), now=now)
+    assert reused["risk_state"] == "HIGH" or reused["risk_state"] == "VERY_HIGH"
+    assert reused["code_accepted"] is False and reused["note"] == "wrong one-time code"
 
 
-def test_service_failed_step_up_is_critical():
-    store = DictStore([tiny_model()])
-    service = RiskService(store)
+def test_wrong_codes_then_lockout_is_critical(enrolled):
+    service = RiskService(enrolled)
+    now = START + timedelta(minutes=2)
     _windows(service, 300, 6)
-    result = service.step_up("auth0|u1", "s1", False)
+    wrong = "000000" if _code(now) != "000000" else "111111"
+    for attempt in range(1, MAX_CODE_ATTEMPTS):
+        result = service.step_up("auth0|u1", "s1", wrong, now=now)
+        assert result["action"] in ("STEP_UP", "LOSS_OF_PRIVILEGES")
+        # Only "wrong", no count; a warning before the last allowed try.
+        assert "attempts_left" not in result and result["note"] == "wrong one-time code"
+        assert result["last_try"] is (attempt == MAX_CODE_ATTEMPTS - 1)
+    result = service.step_up("auth0|u1", "s1", wrong, now=now)
     assert result["risk_state"] == "CRITICAL" and result["action"] == "SOFT_BLOCK"
+    assert enrolled.events[-1]["note"] == f"{MAX_CODE_ATTEMPTS} wrong one-time codes"
+    with pytest.raises(ValueError):
+        service.step_up("auth0|u1", "s1", _code(now), now=now)
+
+
+def test_step_up_by_another_account_is_critical(enrolled):
+    service = RiskService(enrolled)
+    _windows(service, 300, 6)
+    now = START + timedelta(minutes=2)
+    result = service.step_up("auth0|other", "s1", _code(now), now=now)
+    assert result["risk_state"] == "CRITICAL"
+    assert enrolled.sessions["s1"]["user_id"] == "auth0|u1"
+
+
+def test_cancelled_step_up_is_critical(enrolled):
+    service = RiskService(enrolled)
+    _windows(service, 300, 6)
+    result = service.step_up("auth0|u1", "s1", None)
+    assert result["risk_state"] == "CRITICAL" and result["action"] == "SOFT_BLOCK"
+    assert result["note"] == "step-up cancelled"
     assert _windows(service, 60, 1)[0]["risk_state"] == "CRITICAL"
+
+
+def test_step_up_needs_an_enrolled_authenticator(monkeypatch):
+    monkeypatch.setenv(totp.KEY_ENV, KEY)
+    service = RiskService(DictStore([tiny_model()]))
+    _windows(service, 300, 6)
+    with pytest.raises(NotEnrolledError):
+        service.step_up("auth0|u1", "s1", "123456")
+    with pytest.raises(ValueError):
+        RiskService(DictStore([tiny_model()])).step_up("auth0|u1", "s9", "123456")
+
+
+def _wrong(moment):
+    return "000000" if _code(moment) != "000000" else "111111"
+
+
+def test_account_limit_across_sessions_locks_the_step_up(enrolled):
+    service = RiskService(enrolled)
+    now = START + timedelta(minutes=2)
+    sessions = 0
+    failures = 0
+    while failures < ACCOUNT_FAILURE_LIMIT:
+        # A new session gives new per-session tries, but the account count goes on.
+        sessions += 1
+        _windows(service, 300, 6, session=f"a{sessions}")
+        for _ in range(min(MAX_CODE_ATTEMPTS - 1, ACCOUNT_FAILURE_LIMIT - failures)):
+            result = service.step_up("auth0|u1", f"a{sessions}", _wrong(now), now=now)
+            failures += 1
+    assert result["risk_state"] == "CRITICAL"
+    assert result["note"] == "too many wrong codes for this account"
+    # Locked for the window: even the right code ends the next session.
+    _windows(service, 300, 6, session="locked")
+    locked = service.step_up("auth0|u1", "locked", _code(now), now=now)
+    assert locked["risk_state"] == "CRITICAL" and "locked" in locked["note"]
+    # After the window the real user can verify again.
+    later = now + FAILURE_WINDOW + timedelta(minutes=1)
+    _windows(service, 300, 6, START + timedelta(hours=2), session="later")
+    assert service.step_up("auth0|u1", "later", _code(later), now=later)["risk_state"] == "LOW"
+
+
+def test_last_try_warning_also_comes_from_the_account_limit(enrolled):
+    service = RiskService(enrolled)
+    now = START + timedelta(minutes=2)
+    enrolled.totp["auth0|u1"].update(failure_count=ACCOUNT_FAILURE_LIMIT - 2,
+                                     failure_window_start=now)
+    _windows(service, 300, 6)
+    assert service.step_up("auth0|u1", "s1", _wrong(now), now=now)["last_try"] is True
+    assert service.step_up("auth0|u1", "s1", _wrong(now), now=now)["risk_state"] == "CRITICAL"

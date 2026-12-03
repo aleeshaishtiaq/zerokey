@@ -4,14 +4,17 @@ Tables (created on first use, like ``telemetry_records``):
     risk_models    the exported model JSON per user and modality
     risk_sessions  the risk agent state of every live session
     risk_events    one row per decision or state change (for the dashboard)
+    risk_totp      each member's step-up secret (encrypted) and last used step
 """
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import BigInteger, DateTime, Float, Identity, Integer, String, Text, Uuid, select
+from sqlalchemy import (
+    BigInteger, DateTime, Float, Identity, Integer, String, Text, Uuid, or_, select, update,
+)
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from .database import Base, get_engine
@@ -54,6 +57,19 @@ class RiskEventRecord(Base):
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
+class RiskTotpRecord(Base):
+    __tablename__ = "risk_totp"
+
+    user_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    secret_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
+    last_step: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    enrolled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # Wrong codes of this account across all sessions, counted per time window.
+    failure_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    failure_window_start: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True)
+
+
 def _aware(moment):
     return moment if moment is None or moment.tzinfo else moment.replace(tzinfo=timezone.utc)
 
@@ -64,7 +80,8 @@ class DatabaseRiskStore:
     def __init__(self, database_url: str | None = None):
         self.database_url = database_url
         Base.metadata.create_all(get_engine(database_url), tables=[
-            RiskModelRecord.__table__, RiskSessionRecord.__table__, RiskEventRecord.__table__])
+            RiskModelRecord.__table__, RiskSessionRecord.__table__, RiskEventRecord.__table__,
+            RiskTotpRecord.__table__])
 
     def _session(self):
         return Session(get_engine(self.database_url))
@@ -141,3 +158,53 @@ class DatabaseRiskStore:
                 "decision_score": r.decision_score,
                 "confidence_genuine": r.confidence_genuine, "note": r.note,
             } for r in session.scalars(query).all()]
+
+    def get_totp(self, user_id: str) -> dict[str, Any] | None:
+        with self._session() as session:
+            row = session.get(RiskTotpRecord, user_id)
+            if row is None:
+                return None
+            return {"secret_encrypted": row.secret_encrypted, "last_step": row.last_step,
+                    "failure_count": row.failure_count or 0,
+                    "failure_window_start": _aware(row.failure_window_start)}
+
+    def put_totp(self, user_id: str, secret_encrypted: str) -> None:
+        """Enrol (or re-enrol) a member; a new secret starts with no used step."""
+        with self._session() as session:
+            row = session.get(RiskTotpRecord, user_id)
+            if row is None:
+                row = RiskTotpRecord(user_id=user_id)
+                session.add(row)
+            row.secret_encrypted = secret_encrypted
+            row.last_step = None
+            row.enrolled_at = datetime.now(timezone.utc)
+            row.failure_count = 0
+            row.failure_window_start = None
+            session.commit()
+
+    def use_totp_step(self, user_id: str, step: int) -> bool:
+        """Mark a time step as used; False if it (or a later one) was used already.
+
+        One UPDATE with the condition in the WHERE clause, so two requests with
+        the same code cannot both pass.
+        """
+        with self._session() as session:
+            result = session.execute(
+                update(RiskTotpRecord)
+                .where(RiskTotpRecord.user_id == user_id)
+                .where(or_(RiskTotpRecord.last_step.is_(None), RiskTotpRecord.last_step < step))
+                .values(last_step=step))
+            session.commit()
+            return result.rowcount == 1
+
+    def add_totp_failure(self, user_id: str, now: datetime, window: timedelta) -> int:
+        """Count a wrong code for the account; returns the count in the current window."""
+        with self._session() as session:
+            row = session.get(RiskTotpRecord, user_id, with_for_update=True)
+            start = _aware(row.failure_window_start)
+            if start is None or now - start >= window:
+                row.failure_window_start, row.failure_count = now, 1
+            else:
+                row.failure_count = (row.failure_count or 0) + 1
+            session.commit()
+            return row.failure_count

@@ -609,7 +609,7 @@ window.addEventListener('message', (event) => {
 });
 
 globalThis.ZeroKeyRisk?.configure({
-  requestStepUp: (sessionId) => sendToExtension({ type: 'risk-step-up', session_id: sessionId }),
+  requestStepUp: (sessionId, code) => sendToExtension({ type: 'risk-step-up', session_id: sessionId, code }),
   onBlocked: () => {
     stopCollector();
     setCollectorStatus('NOT COLLECTING: this session was blocked by ZeroKey.');

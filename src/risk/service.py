@@ -9,13 +9,31 @@ dictionary store).
 """
 
 from collections import deque
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from src.data_pipeline.prepare_training_windows import _number, clean_keyboard, clean_mouse
 from src.risk.agent import RiskAgent, SessionState
 from src.risk.forest_scorer import ForestScorer
+from src.risk.totp import decrypt_secret, verify
 
 _SCORER_CACHE = {}
+# Wrong one-time codes allowed per step-up before the session becomes CRITICAL.
+MAX_CODE_ATTEMPTS = 5
+# Wrong codes allowed per account across all its sessions in FAILURE_WINDOW.
+# Stops an attacker from opening new sessions to get new tries: after the
+# limit every step-up of the account fails (CRITICAL) until the window ends.
+ACCOUNT_FAILURE_LIMIT = 10
+FAILURE_WINDOW = timedelta(hours=1)
+
+
+class NotEnrolledError(LookupError):
+    """The session owner has no authenticator (TOTP) set up yet."""
+
+
+def _account_locked(enrolment, now):
+    start = enrolment.get("failure_window_start")
+    return (start is not None and now - start < FAILURE_WINDOW
+            and enrolment.get("failure_count", 0) >= ACCOUNT_FAILURE_LIMIT)
 
 
 def clean_window(keyboard_raw, mouse_raw):
@@ -74,12 +92,14 @@ class RiskService:
         return state_from_dict(data), data
 
     def _save(self, user_id, session_id, state, data, now, result, event=True):
-        extra = {k: data[k] for k in ("step_up_requested_at", "user_id") if data.get(k)}
+        extra = {k: data[k] for k in ("step_up_requested_at", "user_id", "step_up_failures")
+                 if data.get(k)}
         extra.setdefault("user_id", user_id)
         if state.step_up_pending and not extra.get("step_up_requested_at"):
             extra["step_up_requested_at"] = _iso(now)
         if not state.step_up_pending:
             extra.pop("step_up_requested_at", None)
+            extra.pop("step_up_failures", None)
         self.store.save_session(session_id, user_id, state_to_dict(state, extra),
                                 state.level, now)
         if event:
@@ -100,31 +120,65 @@ class RiskService:
                           event=result["decision_score"] is not None
                           or result["risk_state"] != data.get("level", "LOW"))
 
-    def step_up(self, user_id, session_id, passed, token_issued_at=None, mfa=False,
-                require_mfa=True, now=None):
-        """Record a step-up outcome.
+    def step_up(self, user_id, session_id, code=None, now=None):
+        """Check the one-time code (TOTP) of a step-up.
 
-        A pass only counts when the access token was issued after the step-up
-        was requested (the user signed in again) and, with ``require_mfa``,
-        the sign-in included the one-time code. A sign-in by a different
-        account than the session owner counts as a failed step-up.
+        ``code=None`` means the user cancelled: the session becomes CRITICAL.
+        The right code of the session owner sets the session back to LOW; each
+        code works only once. A wrong code keeps the session HIGH and counts;
+        after ``MAX_CODE_ATTEMPTS`` wrong codes in the session, or
+        ``ACCOUNT_FAILURE_LIMIT`` for the account within ``FAILURE_WINDOW``,
+        the session becomes CRITICAL. A request from a different account than
+        the session owner counts as a failed step-up.
         """
         now = now or datetime.now(timezone.utc)
         state, data = self._load(session_id)
         owner = data.get("user_id", user_id)
-        if passed and owner != user_id:
-            passed = False
-        requested = data.get("step_up_requested_at")
-        if passed:
-            if not state.step_up_pending or requested is None:
-                raise ValueError("no step-up is pending for this session")
-            if token_issued_at is None or token_issued_at < datetime.fromisoformat(requested):
-                raise PermissionError("sign in again to complete the step-up")
-            if require_mfa and not mfa:
-                raise PermissionError("the step-up sign-in needs the one-time code (MFA)")
-        result = RiskAgent(self.scorers(owner)).step_up_result(state, passed)
+        agent = RiskAgent(self.scorers(owner))
         if owner != user_id:
-            result["note"] = "step-up signed in with a different account"
+            result = agent.step_up_result(state, False)
+            result["note"] = "step-up by a different account"
+            return self._save(owner, session_id, state, data, now, result)
+        if state.critical:
+            raise ValueError("this session has already ended")
+        if not state.step_up_pending:
+            raise ValueError("no step-up is pending for this session")
+        if code is None:
+            result = agent.step_up_result(state, False)
+            result["note"] = "step-up cancelled"
+            return self._save(owner, session_id, state, data, now, result)
+
+        enrolment = self.store.get_totp(owner)
+        if enrolment is None:
+            raise NotEnrolledError("no authenticator is set up for this account "
+                                   "(run python -m src.risk.enroll_totp)")
+        if _account_locked(enrolment, now):
+            result = agent.step_up_result(state, False)
+            result["note"] = "step-up locked: too many wrong codes for this account"
+            return self._save(owner, session_id, state, data, now, result)
+        step = verify(decrypt_secret(enrolment["secret_encrypted"]), code, now.timestamp(),
+                      enrolment.get("last_step"))
+        if step is not None and self.store.use_totp_step(owner, step):
+            result = agent.step_up_result(state, True)
+            result["code_accepted"] = True
+            return self._save(owner, session_id, state, data, now, result)
+
+        # Wrong (or reused) code. The reply says only "wrong" and, before the
+        # last allowed try, that the next wrong code ends the session; it does
+        # not give the number of tries left.
+        account_failures = self.store.add_totp_failure(owner, now, FAILURE_WINDOW)
+        failures = int(data.get("step_up_failures", 0)) + 1
+        if failures >= MAX_CODE_ATTEMPTS or account_failures >= ACCOUNT_FAILURE_LIMIT:
+            result = agent.step_up_result(state, False)
+            result["note"] = ("too many wrong codes for this account"
+                              if account_failures >= ACCOUNT_FAILURE_LIMIT
+                              else f"{MAX_CODE_ATTEMPTS} wrong one-time codes")
+        else:
+            data["step_up_failures"] = failures
+            result = RiskAgent._result(state, None, None, None, 0, "wrong one-time code")
+            result["last_try"] = (failures == MAX_CODE_ATTEMPTS - 1
+                                  or account_failures == ACCOUNT_FAILURE_LIMIT - 1)
+        result["code_accepted"] = False
         return self._save(owner, session_id, state, data, now, result)
 
     def honeypot(self, user_id, session_id, now=None):

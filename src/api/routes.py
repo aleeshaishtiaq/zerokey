@@ -19,10 +19,11 @@ from pydantic import (
 )
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
-from .auth import require_authorized_claims, require_authorized_user
+from .auth import require_authorized_user
 from .settings import resolve_repository_path
 from ..data.risk_store import DatabaseRiskStore
-from ..risk.service import RiskService
+from ..risk.service import NotEnrolledError, RiskService
+from ..risk.totp import TotpConfigError
 from ..data.database import (
     database_configured,
     export_telemetry as db_export_telemetry,
@@ -218,44 +219,40 @@ def _score_window(user_id: str, payload: TelemetryPayload) -> dict[str, object] 
         return None
 
 
-# Set to true by the Auth0 post-login Action when the sign-in asked for a
-# step-up and the one-time code was entered (see docs/risk-engine.md).
-STEP_UP_MFA_CLAIM = "https://zerokey/mfa"
-
-
 class SessionReference(FeatureModel):
     session_id: UUID
 
 
-class StepUpOutcome(SessionReference):
-    passed: bool
+class StepUpCode(SessionReference):
+    # The 6-digit code of the member's authenticator app; leave it out (or
+    # null) when the user cancels the step-up.
+    code: str | None = Field(default=None, pattern=r"^[0-9]{6}$")
 
 
 @router.post("/risk/step-up")
 def risk_step_up(
-    body: StepUpOutcome,
-    claims: dict = Depends(require_authorized_claims),
+    body: StepUpCode,
+    user_id: str = Depends(require_authorized_user),
 ) -> dict[str, object]:
-    """Report a step-up re-authentication.
+    """Check the step-up one-time code (TOTP) for a HIGH session.
 
-    ``passed`` only counts with an access token issued after the step-up was
-    requested, with the MFA claim (unless STEP_UP_REQUIRE_MFA=false) and for
-    the session owner. A failed step-up makes the session CRITICAL (soft
-    block).
+    The right code of the session owner sets the session back to LOW (each
+    code works once). A wrong code keeps it HIGH; ``last_try`` is true when
+    the next wrong code ends the session. Five wrong codes in the session, ten
+    for the account within an hour, a cancel (no code) or another account make
+    the session CRITICAL (soft block). See docs/risk-engine.md.
     """
     service = _require_risk_service()
-    issued = claims.get("iat")
-    issued_at = datetime.fromtimestamp(issued, tz=timezone.utc) if issued else None
-    require_mfa = os.getenv("STEP_UP_REQUIRE_MFA", "true").strip().lower() != "false"
     try:
-        return service.step_up(
-            claims["sub"], str(body.session_id), body.passed, issued_at,
-            mfa=claims.get(STEP_UP_MFA_CLAIM) is True, require_mfa=require_mfa,
-        )
+        return service.step_up(user_id, str(body.session_id), body.code)
+    except NotEnrolledError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
-    except PermissionError as error:
-        raise HTTPException(status_code=401, detail=str(error)) from error
+    except TotpConfigError as error:
+        LOGGER.error("Step-up code check is not configured: %s", error)
+        raise HTTPException(status_code=503, detail="The step-up code check is not configured.") \
+            from error
 
 
 @router.post("/risk/honeypot")
