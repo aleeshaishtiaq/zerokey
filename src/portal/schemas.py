@@ -21,7 +21,7 @@ CONNECTION_TYPES = ("fiber", "wireless", "dsl")
 PAYMENT_METHODS = ("cash", "jazzcash", "easypaisa", "bank_transfer", "card")
 TICKET_CATEGORIES = (
     "no_internet", "slow_speed", "technical_issue", "repair_request", "team_visit", "billing",
-    "hardware", "relocation", "other",
+    "hardware", "package_change", "relocation", "disconnection", "other",
 )
 PRIORITIES = ("low", "medium", "high", "urgent")
 TICKET_STATUSES = ("open", "in_progress", "resolved", "closed")
@@ -241,8 +241,33 @@ class TicketIn(Body):
     technician_id: int | None = Field(default=None, ge=1)
     message: str | None = Field(default=None, max_length=4000)
     schedule_visit: bool = False
-    visit_kind: Literal["repair", "team_visit", "installation", "relocation", "survey"] = "repair"
+    visit_kind: Literal[
+        "repair", "team_visit", "installation", "relocation", "survey", "disconnection",
+    ] = "repair"
     visit_at: datetime | None = None
+
+
+class ConnectionRequestIn(Body):
+    full_name: Name
+    father_name: str | None = Field(default=None, max_length=120)
+    cnic: str
+    mobile: str
+    email: str | None = None
+    address: Annotated[str, StringConstraints(strip_whitespace=True, min_length=5, max_length=300)]
+    city: Literal[CITIES]
+    area_id: int | None = Field(default=None, ge=1)
+    package_id: int = Field(ge=1)
+    connection_type: Literal[CONNECTION_TYPES] = "fiber"
+    reseller_id: int | None = Field(default=None, ge=1)
+    visit_kind: Literal["survey", "installation"] = "survey"
+    visit_at: datetime | None = None
+    technician_id: int | None = Field(default=None, ge=1)
+    notes: str | None = Field(default=None, max_length=2000)
+
+    _cnic = field_validator("cnic")(classmethod(lambda cls, v: _required(check_cnic(v), "CNIC")))
+    _mobile = field_validator("mobile")(
+        classmethod(lambda cls, v: _required(check_mobile(v), "Mobile number")))
+    _email = field_validator("email")(classmethod(lambda cls, v: check_email(v)))
 
 
 class TicketPatch(Body):

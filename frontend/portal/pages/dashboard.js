@@ -127,6 +127,7 @@ async function render({ isCurrent }) {
   countUp($('#kpi-devices'), k.devices.online || 0);
   setNavCount('customer-nav-count', k.customers_total);
   setNavCount('ticket-nav-count', k.open_tickets);
+  setNavCount('connection-nav-count', k.customers.pending || 0);
   setNavCount('alert-nav-count', k.active_alerts);
 }
 

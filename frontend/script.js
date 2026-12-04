@@ -8,6 +8,7 @@ import {
 import { startPortal } from './portal/app.js';
 import { bindAdmin } from './portal/pages/admin.js';
 import { bindBilling } from './portal/pages/billing.js';
+import { bindConnections } from './portal/pages/connections.js';
 import { bindCustomers } from './portal/pages/customers.js';
 import { bindDashboard } from './portal/pages/dashboard.js';
 import { bindNetwork } from './portal/pages/network.js';
@@ -59,6 +60,7 @@ $('#telemetry-consent-button').addEventListener('click', () => {
 bindDashboard();
 bindCustomers();
 bindBilling();
+bindConnections();
 bindService();
 bindNetwork();
 bindAdmin();

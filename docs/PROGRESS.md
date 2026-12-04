@@ -140,7 +140,11 @@ training data.
   `frontend/tasks.js` were removed from the portal on request. If a second
   live data round needs them, restore them from git history (commit
   `353a87a`).
-- Tests: `tests/test_portal_api.py` (20 tests, SQLite).
+- **+ New** menu in the top bar (complaint, new connection request, package
+  change, shifting, disconnection, technician visit) and a **New connections**
+  page (`/api/portal/connection-requests`). Activating a pending connection
+  makes the PPPoE login and shows it once.
+- Tests: `tests/test_portal_api.py` (21 tests, SQLite).
 - Open: put `PORTAL_SECRET_KEY` in `.env` and in Vercel, run the seed once
   against Supabase, then sign in with the seeded admin account.
 

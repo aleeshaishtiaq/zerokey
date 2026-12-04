@@ -192,10 +192,22 @@ function bindProfileActions(c, reload) {
     title: 'Terminate connection', message: `Terminate <strong>${esc(c.full_name)}</strong>? The connection is closed for good and no more invoices are made. History is kept.`,
     confirmLabel: 'Terminate', sensitive: true, reason: true,
   }, () => 'Connection terminated.'));
-  on('cp-activate', () => statusAction('activate', {
-    title: c.status === 'pending' ? 'Activate connection' : 'Resume service', message: `Turn on service for <strong>${esc(c.full_name)}</strong>?${c.balance > 0 ? ` They still owe ${fmt.money(c.balance)}.` : ''}`,
-    confirmLabel: c.status === 'pending' ? 'Activate' : 'Resume', tone: 'primary',
-  }, () => 'Service is active.'));
+  on('cp-activate', async () => {
+    const ok = await confirmAction({
+      title: c.status === 'pending' ? 'Activate connection' : 'Resume service',
+      message: `Turn on service for <strong>${esc(c.full_name)}</strong>?${c.status === 'pending' ? ' New PPPoE login details are made and shown once.' : ''}${c.balance > 0 ? ` They still owe ${fmt.money(c.balance)}.` : ''}`,
+      confirmLabel: c.status === 'pending' ? 'Activate' : 'Resume', tone: 'primary',
+    });
+    if (!ok) return;
+    try {
+      const result = await api.post(`/customers/${c.id}/activate`);
+      reload();
+      if (result.pppoe_password) showOneTimePassword(c, result.pppoe_password, 'Connection active');
+      else toast('Service is active.');
+    } catch (error) {
+      toast(errorMessage(error), 'error');
+    }
+  });
   on('cp-disconnect', () => statusAction('disconnect', {
     title: 'Disconnect session', message: 'End the customer’s live PPPoE session now? The router normally reconnects by itself within a minute.',
     confirmLabel: 'Disconnect', sensitive: true,

@@ -1,12 +1,13 @@
 import { getPortalUser, signOutPortal } from '../auth.js';
 import { api, onUnauthorized } from './api.js';
 import { applyPermissions, loadLookups, roleLabel, state } from './state.js';
+import { openConnectionRequestForm, openJobForm, openTicketForm } from './forms.js';
 import { $, $$, closeDialog, esc, fmt, icon, openDialog, setCustomerSearch, toast } from './ui.js';
 
 const pages = {};
 const NAV = [
   { group: 'Overview', items: [['dashboard', 'Dashboard', 'dashboard']] },
-  { group: 'Subscribers', items: [['customers', 'Customers', 'customers', 'customer-nav-count'], ['packages', 'Packages', 'packages']] },
+  { group: 'Subscribers', items: [['customers', 'Customers', 'customers', 'customer-nav-count'], ['connections', 'New connections', 'wifi', 'connection-nav-count'], ['packages', 'Packages', 'packages']] },
   { group: 'Money', items: [['billing', 'Billing', 'billing'], ['resellers', 'Resellers', 'resellers']] },
   { group: 'Service', items: [['tickets', 'Complaints', 'tickets', 'ticket-nav-count'], ['jobs', 'Technician jobs', 'jobs']] },
   { group: 'Network', items: [['network', 'Network (NOC)', 'network', 'alert-nav-count']] },
@@ -178,6 +179,47 @@ function bindGlobalSearch() {
   });
 }
 
+/* Quick "New" menu ------------------------------------------------------ */
+
+function bindQuickMenu() {
+  const button = $('#quick-new');
+  const menu = $('#quick-menu');
+  const items = () => $$('[data-quick]', menu).filter((el) => !el.classList.contains('no-perm'));
+  const close = (focus) => {
+    menu.classList.add('is-hidden');
+    button.setAttribute('aria-expanded', 'false');
+    if (focus) button.focus();
+  };
+  button.addEventListener('click', () => {
+    const open = menu.classList.toggle('is-hidden') === false;
+    button.setAttribute('aria-expanded', String(open));
+    if (open) items()[0]?.focus();
+  });
+  menu.addEventListener('keydown', (event) => {
+    const list = items();
+    const index = list.indexOf(document.activeElement);
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      list[(index + (event.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length]?.focus();
+    } else if (event.key === 'Escape') {
+      close(true);
+    }
+  });
+  document.addEventListener('click', (event) => {
+    if (!event.target.closest('.quick-wrap')) close(false);
+  });
+  const refresh = () => window.dispatchEvent(new CustomEvent('portal:changed'));
+  menu.addEventListener('click', (event) => {
+    const item = event.target.closest('[data-quick]');
+    if (!item) return;
+    close(false);
+    const kind = item.dataset.quick;
+    if (kind === 'connection') openConnectionRequestForm(refresh);
+    else if (kind === 'visit') openJobForm({ onSaved: refresh });
+    else openTicketForm({ kind, onSaved: refresh });
+  });
+}
+
 /* Bell ----------------------------------------------------------------- */
 
 async function refreshBell() {
@@ -270,6 +312,7 @@ export async function startPortal() {
   buildNav();
   bindGlobalSearch();
   bindBell();
+  bindQuickMenu();
   setCustomerSearch(async (q) => (await api.get('/customers', { q, page_size: 8 })).items);
   onUnauthorized(() => toast('Your session has ended. Sign in again.', 'error'));
 
@@ -287,6 +330,7 @@ export async function startPortal() {
   await loadLookups();
   applyPermissions();
   window.addEventListener('hashchange', route);
+  window.addEventListener('portal:changed', () => route());
   await route();
   refreshBell();
   setInterval(refreshBell, 60_000);

@@ -201,28 +201,37 @@ export async function openRefundForm(paymentId, onSaved) {
 
 /* Tickets and jobs ------------------------------------------------------------- */
 
-export function openTicketForm({ customer = null, onSaved } = {}) {
+const REQUEST_PRESETS = {
+  complaint: { title: 'New complaint', subject: 'What is the complaint?', placeholder: 'For example: No internet since morning' },
+  package_change: { title: 'Package change request', category: 'package_change', subject: 'What does the customer want?', placeholder: 'For example: Upgrade from 20 Mbps to 50 Mbps', button: 'Register request' },
+  relocation: { title: 'Shifting request', category: 'relocation', subject: 'Where is the customer moving?', placeholder: 'New address and preferred date', visit: 'relocation', button: 'Register request' },
+  disconnection: { title: 'Disconnection request', category: 'disconnection', subject: 'Why does the customer want to disconnect?', placeholder: 'For example: Moving abroad', visit: 'disconnection', button: 'Register request' },
+};
+
+export function openTicketForm({ customer = null, onSaved, kind = 'complaint' } = {}) {
+  const preset = REQUEST_PRESETS[kind] || REQUEST_PRESETS.complaint;
   const fields = [
-    ...(customer ? [] : [{ name: 'customer_id', label: 'Customer', type: 'customer', full: true, autofocus: true, hint: 'Leave empty for an area-wide problem' }]),
-    { name: 'subject', label: 'What is the complaint?', required: true, minLength: 3, maxLength: 160, full: true, autofocus: Boolean(customer), placeholder: 'For example: No internet since morning' },
-    { name: 'category', label: 'Type of complaint', type: 'select', required: true, options: enumOptions('ticket_categories') },
+    ...(customer ? [] : [{ name: 'customer_id', label: 'Customer', type: 'customer', full: true, autofocus: true, required: kind !== 'complaint', hint: kind === 'complaint' ? 'Leave empty for an area-wide problem' : 'Type a name, account number or mobile and choose' }]),
+    { name: 'subject', label: preset.subject, required: true, minLength: 3, maxLength: 160, full: true, autofocus: Boolean(customer), placeholder: preset.placeholder },
+    { name: 'category', label: kind === 'complaint' ? 'Type of complaint' : 'Type of request', type: 'select', required: true, options: enumOptions('ticket_categories'), value: preset.category || '' },
     { name: 'priority', label: 'Priority', type: 'select', required: true, placeholder: false, value: 'medium', options: enumOptions('priorities'), hint: 'Urgent 4 h, high 8 h, medium 24 h, low 72 h' },
     { name: 'message', label: 'What the customer told us', type: 'textarea', maxLength: 4000, full: true, rows: 3 },
-    { name: 'schedule_visit', label: 'Send a technician team to the customer', type: 'checkbox', full: true, hint: 'Creates a repair or team visit job linked to this complaint' },
-    { name: 'visit_kind', label: 'Visit type', type: 'select', placeholder: false, value: 'repair', options: [
+    { name: 'schedule_visit', label: 'Send a technician team to the customer', type: 'checkbox', full: true, value: Boolean(preset.visit), hint: 'Creates a visit job linked to this record' },
+    { name: 'visit_kind', label: 'Visit type', type: 'select', placeholder: false, options: [
       { value: 'repair', label: 'Repair' }, { value: 'team_visit', label: 'Team visit (check and advise)' },
-      { value: 'relocation', label: 'Relocation' }, { value: 'survey', label: 'Site survey' },
-    ] },
+      { value: 'relocation', label: 'Shifting / relocation' }, { value: 'disconnection', label: 'Disconnection (collect equipment)' },
+      { value: 'survey', label: 'Site survey' },
+    ], value: preset.visit || 'repair' },
     { name: 'visit_at', label: 'Visit time (Pakistan time)', type: 'datetime', value: localDateTime() },
     { name: 'technician_id', label: 'Technician', type: 'select', numeric: true, options: options(state.lookups.technicians, (t) => `${t.name} (${t.status.replace('_', ' ')})`), placeholder: 'Assign later' },
   ];
   const body = `${formHtml('ticket-create-form', fields)}
     <div class="telemetry-note"><small class="ticket-telemetry-note" id="ticket-telemetry-note">The ZeroKey extension only reads keyboard and mouse timing summaries on this page, never the text you type.</small><span class="ticket-telemetry-status" id="telemetry-status" role="status" aria-live="polite">Waiting for the ZeroKey extension to load.</span></div>`;
   const root = openDialog({
-    title: 'New complaint',
+    title: preset.title,
     subtitle: customer ? customerLabel(customer) : 'Fields marked * are required',
     body,
-    actions: `<button class="button button-outline button-small" data-dialog-close type="button">Cancel</button><button class="button button-primary button-small" type="submit" form="ticket-create-form" data-zerokey-sensitive>Register complaint</button>`,
+    actions: `<button class="button button-outline button-small" data-dialog-close type="button">Cancel</button><button class="button button-primary button-small" type="submit" form="ticket-create-form" data-zerokey-sensitive>${preset.button || 'Register complaint'}</button>`,
   });
   const form = $('#ticket-create-form', root);
   const visitFields = ['visit_kind', 'visit_at'];
@@ -252,8 +261,71 @@ export function openTicketForm({ customer = null, onSaved } = {}) {
     }
     const ticket = await api.post('/tickets', payload);
     closeDialog();
-    toast(ticket.job_no ? `Complaint ${ticket.ticket_no} registered and visit ${ticket.job_no} scheduled.` : `Complaint ${ticket.ticket_no} registered.`);
+    const noun = kind === 'complaint' ? 'Complaint' : 'Request';
+    toast(ticket.job_no ? `${noun} ${ticket.ticket_no} registered and visit ${ticket.job_no} scheduled.` : `${noun} ${ticket.ticket_no} registered.`);
     onSaved?.(ticket);
+  });
+}
+
+export function openConnectionRequestForm(onSaved) {
+  const sections = [
+    {
+      title: 'Applicant',
+      fields: [
+        { name: 'full_name', label: 'Full name', required: true, minLength: 2, maxLength: 120, autofocus: true, autocomplete: 'name' },
+        { name: 'father_name', label: 'Father / husband name', maxLength: 120 },
+        { name: 'cnic', label: 'CNIC', required: true, pattern: 'cnic', mask: 'cnic', placeholder: '12345-1234567-1' },
+        { name: 'mobile', label: 'Mobile', required: true, pattern: 'mobile', mask: 'mobile', type: 'tel', placeholder: '0300-1234567' },
+        { name: 'email', label: 'Email', type: 'email', pattern: 'email', full: true },
+      ],
+    },
+    {
+      title: 'Where to connect',
+      fields: [
+        { name: 'address', label: 'Street address', type: 'textarea', required: true, minLength: 5, maxLength: 300, full: true, rows: 2, placeholder: 'House, street, sector or block' },
+        { name: 'city', label: 'City', type: 'select', required: true, placeholder: false, options: enumOptions('cities'), value: 'Islamabad' },
+        { name: 'area_id', label: 'Area', type: 'select', numeric: true, options: areaOptions('Islamabad'), placeholder: 'Choose an area' },
+      ],
+    },
+    {
+      title: 'Connection wanted',
+      fields: [
+        { name: 'package_id', label: 'Package', type: 'select', required: true, numeric: true, options: options(state.lookups.packages, (p) => `${p.name}, ${p.speed_mbps} Mbps, ${fmt.money(p.price)}`) },
+        { name: 'connection_type', label: 'Connection type', type: 'select', required: true, placeholder: false, options: enumOptions('connection_types') },
+        { name: 'reseller_id', label: 'Came through reseller', type: 'select', numeric: true, options: options(state.lookups.resellers), placeholder: 'Direct (no reseller)' },
+      ],
+    },
+    {
+      title: 'Visit',
+      note: 'Leave the time empty to schedule the visit later.',
+      fields: [
+        { name: 'visit_kind', label: 'Visit type', type: 'select', placeholder: false, options: [{ value: 'survey', label: 'Site survey first' }, { value: 'installation', label: 'Installation' }] },
+        { name: 'visit_at', label: 'Visit time (Pakistan time)', type: 'datetime' },
+        { name: 'technician_id', label: 'Technician', type: 'select', numeric: true, options: options(state.lookups.technicians, (t) => `${t.name} (${t.status.replace('_', ' ')})`), placeholder: 'Assign later' },
+        { name: 'notes', label: 'Notes', type: 'textarea', maxLength: 2000, full: true, rows: 2, placeholder: 'For example: wants the router on the first floor' },
+      ],
+    },
+  ];
+  const fields = sections.flatMap((s) => s.fields);
+  const root = openDialog({
+    title: 'New connection request',
+    subtitle: 'Fields marked * are required',
+    size: 'lg',
+    body: formHtml('connection-form', fields, {}, { sections }),
+    actions: '<button class="button button-outline button-small" type="button" data-dialog-close>Cancel</button><button class="button button-primary button-small" type="submit" form="connection-form">Register request</button>',
+  });
+  const form = $('#connection-form', root);
+  bindCityArea(form);
+  bindForm(form, fields, async (data) => {
+    const payload = { ...data };
+    if (data.visit_at) payload.visit_at = `${data.visit_at}:00+05:00`;
+    else delete payload.visit_at;
+    const result = await api.post('/connection-requests', payload);
+    closeDialog();
+    toast(result.job_no
+      ? `Request ${result.customer.account_no} registered and visit ${result.job_no} scheduled.`
+      : `Request ${result.customer.account_no} registered.`);
+    onSaved?.(result);
   });
 }
 
@@ -265,10 +337,10 @@ function localDateTime(value) {
   return `${pk.getFullYear()}-${pad(pk.getMonth() + 1)}-${pad(pk.getDate())}T${pad(pk.getHours())}:${pad(pk.getMinutes())}`;
 }
 
-export function openJobForm({ customer = null, ticket = null, onSaved } = {}) {
+export function openJobForm({ customer = null, ticket = null, onSaved, kind = '' } = {}) {
   const fields = [
     ...(customer ? [] : [{ name: 'customer_id', label: 'Customer', type: 'customer', full: true, autofocus: true }]),
-    { name: 'kind', label: 'Job type', type: 'select', required: true, options: enumOptions('job_kinds'), value: ticket ? 'repair' : '' },
+    { name: 'kind', label: 'Job type', type: 'select', required: true, options: enumOptions('job_kinds'), value: kind || (ticket ? 'repair' : '') },
     { name: 'technician_id', label: 'Technician', type: 'select', numeric: true, options: options(state.lookups.technicians, (t) => `${t.name} (${t.status.replace('_', ' ')})`), placeholder: 'Assign later' },
     { name: 'scheduled_for', label: 'Visit time (Pakistan time)', type: 'datetime', required: true, value: localDateTime() },
     { name: 'notes', label: 'Notes for the technician', type: 'textarea', maxLength: 2000, full: true, rows: 3 },

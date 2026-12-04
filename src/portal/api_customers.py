@@ -1,20 +1,23 @@
 """Customer routes: list, profile, create, edit and connection actions."""
 
-from datetime import timedelta
+import re
+from datetime import timedelta, timezone
 
 from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import aliased
 
 from .common import (
-    apply_patch, audit, get_or_404, money, next_number, page_body, paginate, plain, row_dict,
+    PKT, apply_patch, audit, get_or_404, money, next_number, page_body, paginate, plain, row_dict,
     today_pk,
 )
 from .models import (
     Area, AuditLog, ConnectionSession, Customer, CustomerNote, Invoice, Job, Package, Payment,
     Reseller, Technician, Ticket, UsageDaily, utc_now,
 )
-from .schemas import ChangePackageIn, CustomerIn, CustomerPatch, NoteIn, ReasonIn
+from .schemas import (
+    ChangePackageIn, ConnectionRequestIn, CustomerIn, CustomerPatch, NoteIn, ReasonIn,
+)
 from .security import CurrentAdmin, Db, generate_password, hash_password, mask_cnic, require
 
 router = APIRouter()
@@ -150,6 +153,100 @@ def create_customer(body: CustomerIn, db: Db, admin: CurrentAdmin):
     return {"customer": get_customer(customer.id, db, admin), "pppoe_password": password}
 
 
+def _pppoe_from_name(db, name: str) -> str:
+    base = re.sub(r"[^a-z0-9]+", ".", name.lower()).strip(".")[:30] or "customer"
+    candidate, number = base, 1
+    while len(candidate) < 4 or db.scalar(
+            select(Customer.id).where(Customer.pppoe_username == candidate)) is not None:
+        number += 1
+        candidate = f"{base}{number}"
+    return candidate
+
+
+@router.get("/connection-requests")
+def list_connection_requests(
+    db: Db, admin: CurrentAdmin,
+    q: str | None = Query(default=None, max_length=80),
+    city: str | None = None,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+):
+    query = (select(Customer, Area, Package)
+             .outerjoin(Area, Customer.area_id == Area.id)
+             .outerjoin(Package, Customer.package_id == Package.id)
+             .where(Customer.status == "pending"))
+    if city:
+        query = query.where(Customer.city == city)
+    rows, total = paginate(
+        db, query, sort_columns={"id": Customer.id, "created_at": Customer.created_at},
+        sort=None, default_sort="-created_at", page=page, page_size=page_size, search=q,
+        search_columns=(Customer.full_name, Customer.account_no, Customer.mobile, Customer.cnic))
+    ids = [row[0].id for row in rows]
+    visits: dict[int, Job] = {}
+    if ids:
+        for job in db.scalars(select(Job).where(Job.customer_id.in_(ids))
+                              .order_by(Job.scheduled_for)):
+            if job.status != "cancelled":
+                visits[job.customer_id] = job
+    tech_names = {t.id: t.name for t in db.scalars(select(Technician))}
+    items = []
+    for customer, area, package in rows:
+        data = customer_summary(customer, area, package)
+        data["address"] = customer.address
+        job = visits.get(customer.id)
+        data["visit"] = None if job is None else {
+            "id": job.id, "job_no": job.job_no, "kind": job.kind, "status": job.status,
+            "scheduled_for": plain(job.scheduled_for),
+            "technician": tech_names.get(job.technician_id),
+        }
+        items.append(data)
+    return page_body(items, total, page, page_size)
+
+
+@router.post("/connection-requests", status_code=201)
+def create_connection_request(body: ConnectionRequestIn, db: Db, admin: CurrentAdmin):
+    require(admin, "customers")
+    values = body.model_dump()
+    _check_refs(db, values)
+    _check_unique(db, None, {"cnic": body.cnic})
+    package = db.get(Package, body.package_id)
+    if package.status != "active":
+        raise HTTPException(status_code=422, detail="This package is archived.")
+    if body.technician_id is not None and db.get(Technician, body.technician_id) is None:
+        raise HTTPException(status_code=422, detail="Technician was not found.")
+    customer = Customer(
+        account_no=next_number(db, Customer, Customer.account_no, "TCL"),
+        full_name=body.full_name, father_name=body.father_name, cnic=body.cnic,
+        mobile=body.mobile, email=body.email, address=body.address, city=body.city,
+        area_id=body.area_id, package_id=body.package_id, connection_type=body.connection_type,
+        reseller_id=body.reseller_id, pppoe_username=_pppoe_from_name(db, body.full_name),
+        pppoe_password_hash=hash_password(generate_password()), status="pending",
+        balance=0,
+    )
+    db.add(customer)
+    db.flush()
+    db.add(CustomerNote(customer_id=customer.id, author=admin.name,
+                        body=f"New connection request for {package.name}."
+                        + (f" {body.notes}" if body.notes else "")))
+    job_no = None
+    if body.visit_at is not None:
+        require(admin, "jobs")
+        visit_at = body.visit_at if body.visit_at.tzinfo else body.visit_at.replace(tzinfo=PKT)
+        job = Job(job_no=next_number(db, Job, Job.job_no, "JOB"), customer_id=customer.id,
+                  technician_id=body.technician_id, kind=body.visit_kind,
+                  scheduled_for=visit_at.astimezone(timezone.utc),
+                  notes=body.notes or f"New connection, {package.name}")
+        db.add(job)
+        db.flush()
+        job_no = job.job_no
+    audit(db, admin.name, "connection_request", "customer", customer.id,
+          f"{customer.account_no} {package.name}" + (f", visit {job_no}" if job_no else ""))
+    db.commit()
+    return {"customer": customer_summary(customer, db.get(Area, customer.area_id)
+                                         if customer.area_id else None, package),
+            "job_no": job_no}
+
+
 @router.get("/customers/{customer_id}")
 def get_customer(customer_id: int, db: Db, admin: CurrentAdmin, reveal: bool = False):
     customer = get_or_404(db, Customer, customer_id, "Customer")
@@ -227,15 +324,23 @@ def _set_status(db, admin, customer_id: int, allowed: set[str], status: str, act
             status_code=409,
             detail=f"A {customer.status} connection cannot be changed to {status}.",
         )
+    was_pending = customer.status == "pending"
     customer.status = status
     closed = 0
+    password = None
+    if status == "active" and was_pending:
+        password = generate_password()
+        customer.pppoe_password_hash = hash_password(password)
     if status in {"suspended", "terminated"}:
         closed = _close_sessions(db, customer.id)
     if status == "active" and customer.installation_date is None:
         customer.installation_date = today_pk()
     audit(db, admin.name, action, "customer", customer.id, reason)
     db.commit()
-    return {"status": customer.status, "sessions_closed": closed}
+    result = {"status": customer.status, "sessions_closed": closed}
+    if password:
+        result.update(pppoe_username=customer.pppoe_username, pppoe_password=password)
+    return result
 
 
 @router.post("/customers/{customer_id}/suspend")

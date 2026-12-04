@@ -352,3 +352,28 @@ def test_complaint_with_team_visit_and_customer_service_role(seeded, monkeypatch
     assert jobs[0]["kind"] == "team_visit" and jobs[0]["ticket_id"] == body["id"]
     assert seeded.put("/api/portal/settings", json={"late_fee": 1}).status_code == 403
     assert seeded.delete(f"/api/portal/customers/{customer['id']}").status_code == 403
+
+
+def test_connection_request_visit_and_activation(seeded):
+    lookups = _lookups(seeded)
+    body = {
+        "full_name": "Maryam Qureshi", "cnic": "37405-1112223-4", "mobile": "0333-1234567",
+        "address": "House 9, Street 3, Satellite Town", "city": "Rawalpindi",
+        "package_id": lookups["packages"][1]["id"], "visit_kind": "survey",
+        "visit_at": "2026-12-07T15:00:00+05:00",
+        "technician_id": lookups["technicians"][0]["id"], "notes": "Wants fibre on first floor",
+    }
+    created = seeded.post("/api/portal/connection-requests", json=body)
+    assert created.status_code == 201, created.text
+    customer = created.json()["customer"]
+    assert customer["status"] == "pending" and customer["pppoe_username"] == "maryam.qureshi"
+    assert created.json()["job_no"].startswith("JOB-")
+    again = seeded.post("/api/portal/connection-requests", json=body)
+    assert again.status_code == 409
+    requests = seeded.get("/api/portal/connection-requests",
+                          params={"q": "Maryam"}).json()["items"]
+    assert requests[0]["visit"]["kind"] == "survey"
+    activated = seeded.post(f"/api/portal/customers/{customer['id']}/activate").json()
+    assert activated["status"] == "active" and len(activated["pppoe_password"]) == 12
+    assert seeded.post("/api/portal/connection-requests",
+                       json={**body, "cnic": "123"}).status_code == 422

@@ -71,6 +71,17 @@
         <button class="icon-button mobile-menu" id="mobile-menu" type="button" aria-label="Open navigation" aria-controls="sidebar" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
         <div class="breadcrumb"><span>TCL Portal</span><span class="crumb-sep" aria-hidden="true">/</span><strong id="current-page-title">Dashboard</strong></div>
         <div class="topbar-actions">
+          <div class="quick-wrap">
+            <button class="button button-primary quick-button" id="quick-new" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="quick-menu"><span class="button-plus">+</span><span class="quick-label">New</span></button>
+            <div class="quick-menu is-hidden" id="quick-menu" role="menu" aria-label="Create new">
+              <button type="button" role="menuitem" data-quick="complaint" data-perm="tickets"><strong>New complaint</strong><small>No internet, slow speed, technical issue, repair</small></button>
+              <button type="button" role="menuitem" data-quick="connection" data-perm="customers"><strong>New connection request</strong><small>A new home or office wants TCL internet</small></button>
+              <button type="button" role="menuitem" data-quick="package_change" data-perm="tickets"><strong>Package change request</strong><small>Upgrade or downgrade an existing connection</small></button>
+              <button type="button" role="menuitem" data-quick="relocation" data-perm="tickets"><strong>Shifting request</strong><small>Move a connection to a new address</small></button>
+              <button type="button" role="menuitem" data-quick="disconnection" data-perm="tickets"><strong>Disconnection request</strong><small>Customer wants to close the connection</small></button>
+              <button type="button" role="menuitem" data-quick="visit" data-perm="jobs"><strong>Technician visit</strong><small>Send a team for a repair or check</small></button>
+            </div>
+          </div>
           <div class="global-search-wrap">
             <label class="global-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="global-search" type="search" placeholder="Search name, CNIC, mobile, account, IP…" aria-label="Search the portal" autocomplete="off" aria-controls="search-popover" aria-expanded="false"><kbd>/</kbd></label>
             <div class="search-popover is-hidden" id="search-popover" role="listbox" aria-label="Search suggestions"></div>
@@ -92,6 +103,11 @@
         <section class="view-section" id="section-customers" data-title="Customers">
           <div class="page-heading"><div><h1>Customers</h1><p>Every subscriber, with live status, package and balance.</p></div><div class="heading-actions"><button class="button button-ghost" id="customer-new" type="button" data-perm="customers"><span class="button-plus">+</span> New customer</button><button class="button button-primary" id="customer-export" data-zerokey-sensitive data-perm="reports"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M5 17v4h14v-4"/></svg>Export CSV</button></div></div>
           <div class="panel list-panel" id="customers-body"></div>
+        </section>
+
+        <section class="view-section" id="section-connections" data-title="New connections">
+          <div class="page-heading"><div><h1>New connection requests</h1><p>People waiting for a TCL connection, with their survey or installation visit.</p></div><div class="heading-actions"><button class="button button-primary" id="connection-new" type="button" data-perm="customers"><span class="button-plus">+</span> New connection request</button></div></div>
+          <div class="panel list-panel" id="connections-body"></div>
         </section>
 
         <section class="view-section" id="section-customer" data-title="Customer profile">
