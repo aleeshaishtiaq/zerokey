@@ -12,6 +12,7 @@ uses no cookies, so a forged cross-site request carries no credentials.
 """
 
 import base64
+from datetime import timedelta
 import hashlib
 import os
 import secrets
@@ -143,8 +144,15 @@ def current_admin(
         admin.role = "super_admin"
     if not admin.active:
         raise HTTPException(status_code=403, detail="This admin account is disabled.")
-    admin.last_seen_at = utc_now()
-    db.commit()
+    now = utc_now()
+    seen = admin.last_seen_at
+    if seen is not None and seen.tzinfo is None:
+        seen = seen.replace(tzinfo=now.tzinfo)
+    # Write "last seen" at most every 5 minutes: one database round trip less
+    # on almost every request.
+    if admin.id is None or seen is None or now - seen > timedelta(minutes=5):
+        admin.last_seen_at = now
+        db.commit()
     return admin
 
 

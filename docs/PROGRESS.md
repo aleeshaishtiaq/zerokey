@@ -108,6 +108,16 @@ training data.
 
 ## Log
 
+### 2026-12-04 — Aleesha (faster live portal, branch `perf/api-near-database`)
+- The live portal was slow because every database query travelled between
+  the API's Vercel region (default, US) and Supabase in Sydney
+  (`ap-southeast-2`); the dashboard alone runs about 20 queries.
+  `vercel.json` now runs the API in `syd1`, next to the database (a repo
+  file, no Vercel dashboard setting). Telemetry and the extension keep the
+  same API address.
+- Staff "last seen" is written at most every 5 minutes instead of on every
+  request (one write less per request).
+
 ### 2026-12-04 — Aleesha (portal server errors, branch `fix/portal-server-errors`)
 - Live portal showed "Cannot reach the TCL server" after sign-in although
   the API and CORS answer (checked from the portal origin: health 200,
