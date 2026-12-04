@@ -91,12 +91,58 @@ async function send(method, path, { query, body, raw = false } = {}) {
   return payload;
 }
 
+/* Short-lived cache for reads: going back to a page shows it at once, and the
+   same request made twice at the same moment is sent once. Every change
+   (POST/PUT/PATCH/DELETE) clears it, so the portal never shows old data after
+   you save something. */
+const CACHE_MS = 60_000;
+const readCache = new Map();
+
+function cacheKey(path, query) {
+  const url = buildUrl(path, query);
+  url.searchParams.sort();
+  return url.toString();
+}
+
+function cachedGet(path, query) {
+  const key = cacheKey(path, query);
+  const hit = readCache.get(key);
+  if (hit && Date.now() - hit.at < CACHE_MS) {
+    return hit.promise;
+  }
+  const promise = send('GET', path, { query });
+  readCache.set(key, { at: Date.now(), promise });
+  promise.catch(() => readCache.delete(key));
+  return promise;
+}
+
+async function write(method, path, body) {
+  try {
+    return await send(method, path, body === undefined ? {} : { body });
+  } finally {
+    readCache.clear();
+  }
+}
+
+export function clearReadCache() {
+  readCache.clear();
+}
+
+/* Load the pages people open most, in the background, right after sign-in,
+   so opening them shows the data at once. Failures are ignored here; the
+   page itself shows any error when it is opened. */
+export function prefetch(requests) {
+  for (const [path, query] of requests) {
+    cachedGet(path, query).catch(() => {});
+  }
+}
+
 export const api = {
-  get: (path, query) => send('GET', path, { query }),
-  post: (path, body = {}) => send('POST', path, { body }),
-  put: (path, body = {}) => send('PUT', path, { body }),
-  patch: (path, body = {}) => send('PATCH', path, { body }),
-  del: (path) => send('DELETE', path),
+  get: (path, query) => cachedGet(path, query),
+  post: (path, body = {}) => write('POST', path, body),
+  put: (path, body = {}) => write('PUT', path, body),
+  patch: (path, body = {}) => write('PATCH', path, body),
+  del: (path) => write('DELETE', path),
   async download(path, query, fallbackName) {
     const response = await send('GET', path, { query, raw: true });
     const blob = await response.blob();

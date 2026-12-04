@@ -108,6 +108,48 @@ training data.
 
 ## Log
 
+### 2026-12-04 — Aleesha (portal seed on the live database, branch `fix/portal-seed-existing`)
+- `python -m src.portal.seed` failed on the live database with
+  "duplicate key ... portal_settings (billing_last_run)": the live portal had
+  already written settings and its first staff member. The seed now keeps
+  existing settings and only adds the sample "TCL Administrator" when there
+  is no staff yet, so the first person who signed in stays super admin.
+  Test `test_seed_keeps_what_the_live_portal_already_wrote`.
+- Seeding Supabase (Sydney) row by row took many minutes. On Postgres the
+  seed now builds the sample data in a local in-memory database and copies
+  each table in a few large batches (one transaction), then moves the id
+  sequences past the copied rows. Test
+  `test_seed_copies_in_batches_and_keeps_existing_rows`.
+
+### 2026-12-04 — Aleesha (faster live portal, branch `perf/api-near-database`)
+- The live portal was slow because every database query travelled between
+  the API's Vercel region (default, US) and Supabase in Sydney
+  (`ap-southeast-2`); the dashboard alone runs about 20 queries.
+  `vercel.json` now runs the API in `syd1`, next to the database (a repo
+  file, no Vercel dashboard setting). Telemetry and the extension keep the
+  same API address.
+- Staff "last seen" is written at most every 5 minutes instead of on every
+  request (one write less per request).
+- Portal front end keeps reads for 60 seconds and, right after sign-in,
+  loads the main pages in the background (dashboard, customers, complaints,
+  jobs, invoices, packages). Opening them then needs no server request
+  (checked: 0 new requests). Identical requests at the same moment are
+  sent once, and every save clears the cache, so saved changes always show.
+- `opentelemetry-api<1.46` pinned: 1.46.0 (released 4 Dec) breaks every
+  FastAPI 0.165 request (CI failed on it; the next API deploy would too).
+
+### 2026-12-04 — Aleesha (portal server errors, branch `fix/portal-server-errors`)
+- Live portal showed "Cannot reach the TCL server" after sign-in although
+  the API and CORS answer (checked from the portal origin: health 200,
+  `/api/portal/me` 401 without a token). A server error inside a portal
+  route was answered outside the CORS middleware, so the browser blocked it.
+  Portal routes now answer such errors as JSON 500 with CORS headers and log
+  the traceback (`src/portal/router.py`).
+- `ensure_tables` lists the tables in one query and only runs `create_all`
+  when some are missing (slow per-table checks on a cold serverless
+  function), and tolerates two requests creating them at once.
+- Test `test_server_error_keeps_cors_headers`; full suite 174 passed.
+
 ### 2026-12-04 — Aleesha (portal change password, branch `feature/tcl-portal`)
 - My profile has a **Change password** card (also in the profile menu).
   Email and password accounts: Auth0 emails a secure link to set a new
