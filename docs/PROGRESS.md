@@ -108,6 +108,23 @@ training data.
 
 ## Log
 
+### 2026-12-04 — Aleesha (faster live portal, branch `perf/api-near-database`)
+- The live portal was slow because every database query travelled between
+  the API's Vercel region (default, US) and Supabase in Sydney
+  (`ap-southeast-2`); the dashboard alone runs about 20 queries.
+  `vercel.json` now runs the API in `syd1`, next to the database (a repo
+  file, no Vercel dashboard setting). Telemetry and the extension keep the
+  same API address.
+- Staff "last seen" is written at most every 5 minutes instead of on every
+  request (one write less per request).
+- Portal front end keeps reads for 60 seconds and, right after sign-in,
+  loads the main pages in the background (dashboard, customers, complaints,
+  jobs, invoices, packages). Opening them then needs no server request
+  (checked: 0 new requests). Identical requests at the same moment are
+  sent once, and every save clears the cache, so saved changes always show.
+- `opentelemetry-api<1.46` pinned: 1.46.0 (released 4 Dec) breaks every
+  FastAPI 0.165 request (CI failed on it; the next API deploy would too).
+
 ### 2026-12-04 — Aleesha (portal server errors, branch `fix/portal-server-errors`)
 - Live portal showed "Cannot reach the TCL server" after sign-in although
   the API and CORS answer (checked from the portal origin: health 200,
