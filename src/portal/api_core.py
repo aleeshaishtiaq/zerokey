@@ -27,6 +27,8 @@ PERMISSION_AREAS = ("customers", "customers.network", "billing", "tickets", "job
 def _admin_out(admin: Admin) -> dict:
     data = row_dict(admin, exclude={"sub"})
     data["permissions"] = {area: can(admin, area) for area in PERMISSION_AREAS}
+    # How the member signs in (Auth0 connection), e.g. "auth0" or "google-oauth2".
+    data["sign_in"] = admin.sub.split("|", 1)[0] if "|" in admin.sub else "auth0"
     return data
 
 
@@ -63,6 +65,18 @@ def update_admin(admin_id: int, body: AdminPatch, db: Db, admin: CurrentAdmin):
         audit(db, admin.name, "update", "admin", target.id, ", ".join(changed))
     db.commit()
     return row_dict(target, exclude={"sub"})
+
+
+@router.post("/me/password-change")
+def password_change_requested(db: Db, admin: CurrentAdmin):
+    """Record that the member asked Auth0 for a password change email (audit log).
+
+    The email itself is sent by Auth0 to the address of the Auth0 account; the
+    portal never sees or stores the password.
+    """
+    audit(db, admin.name, "password_change", "admin", admin.id, "Auth0 password change email")
+    db.commit()
+    return {"recorded": True}
 
 
 @router.get("/lookups")

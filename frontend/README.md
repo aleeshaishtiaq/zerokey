@@ -147,6 +147,22 @@ cd frontend; npm run dev
 Open http://127.0.0.1:5500. With `VITE_API_URL=http://127.0.0.1:8765`, the
 local portal uses the local API. Production uses the deployed API.
 
+## Change password
+
+My profile has a **Change password** card that works with Auth0:
+
+- Email and password accounts (Auth0 database connection): the portal asks
+  Auth0 (`POST https://<domain>/dbconnections/change_password`) to email a
+  secure link to the account's Auth0 email. The new password is set on
+  Auth0's page; the portal never sees it. The request is written to the
+  audit log (`password_change`). The button waits 60 seconds between emails.
+- Google or another social login: there is no portal password, so the card
+  links to that provider's security settings.
+
+The connection name comes from `VITE_AUTH0_DB_CONNECTION` (default
+`Username-Password-Authentication`). The portal's URL must be in the Auth0
+application's **Allowed Web Origins**.
+
 ## Default admin sign-in
 
 No password is stored in the portal. Staff sign in with Auth0:

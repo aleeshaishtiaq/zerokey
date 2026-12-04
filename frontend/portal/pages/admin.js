@@ -1,4 +1,5 @@
 import { api } from '../api.js';
+import { getSignInProvider, requestPasswordChange } from '../../auth.js';
 import { registerPage, searchResultsHtml, showAdmin } from '../app.js';
 import { applyPermissions, can, enumOptions, loadLookups, options, roleLabel, state } from '../state.js';
 import {
@@ -429,7 +430,64 @@ function renderProfile() {
     <article class="panel">${detailGrid([
     ['Name', me.name], ['Email', me.email], ['Role', roleLabel(me.role)], ['Company', 'TCL - Telecommunication Company Limited'], ['Staff since', fmt.date(me.created_at)],
     ['Last seen', fmt.dateTime(me.last_seen_at)], ['Behavioral telemetry', consent === 'granted' ? 'Allowed' : consent === 'declined' ? 'Not allowed' : 'Not chosen yet'],
-  ])}</article></div>`;
+  ])}</article>
+    <article class="panel password-card" id="password-card"><h2>Password</h2><p class="muted">Checking how you sign in…</p></article></div>`;
+  renderPasswordCard();
+}
+
+const PROVIDERS = {
+  'google-oauth2': { name: 'Google', url: 'https://myaccount.google.com/security' },
+  windowslive: { name: 'Microsoft', url: 'https://account.live.com/password/change' },
+  github: { name: 'GitHub', url: 'https://github.com/settings/security' },
+};
+let passwordCooldownUntil = 0;
+
+async function renderPasswordCard() {
+  const card = $('#password-card');
+  if (!card) return;
+  const { provider, email } = await getSignInProvider();
+  if (provider !== 'auth0') {
+    const info = PROVIDERS[provider] ?? { name: provider, url: null };
+    card.innerHTML = `<h2>Password</h2>
+      <p>You sign in to the TCL Portal with your <strong>${esc(info.name)}</strong> account, so there is no separate portal password.</p>
+      <p class="muted">To change it, change the password of your ${esc(info.name)} account. The portal uses the new one the next time you sign in.</p>
+      ${info.url ? `<a class="button button-outline button-small" href="${esc(info.url)}" target="_blank" rel="noopener noreferrer">Open ${esc(info.name)} security settings</a>` : ''}`;
+    return;
+  }
+  card.innerHTML = `<h2>Change password</h2>
+    <p>Your password is managed by Auth0. We will email a secure link to <strong>${esc(email || 'your Auth0 email')}</strong>; open it to choose a new password.</p>
+    <p class="muted">The link expires after a short time. Other signed-in sessions keep working until they expire.</p>
+    <button class="button button-primary button-small" id="change-password-button" type="button" data-zerokey-sensitive>Send password change email</button>
+    <p class="muted" id="change-password-status" role="status" aria-live="polite"></p>`;
+  const button = $('#change-password-button');
+  const status = $('#change-password-status');
+  const cooldown = () => {
+    const left = Math.ceil((passwordCooldownUntil - Date.now()) / 1000);
+    if (left > 0) {
+      button.disabled = true;
+      button.textContent = `Send again in ${left} s`;
+      setTimeout(cooldown, 1000);
+    } else {
+      button.disabled = false;
+      button.textContent = 'Send password change email';
+    }
+  };
+  cooldown();
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    button.textContent = 'Sending…';
+    status.textContent = '';
+    try {
+      const sentTo = await requestPasswordChange();
+      api.post('/me/password-change', {}).catch(() => {});
+      passwordCooldownUntil = Date.now() + 60_000;
+      status.textContent = `Email sent to ${sentTo}. Check your inbox (and spam folder).`;
+      toast('Password change email sent.');
+    } catch (error) {
+      status.textContent = error instanceof Error ? error.message : 'The email could not be sent.';
+    }
+    cooldown();
+  });
 }
 
 export function bindAdmin() {

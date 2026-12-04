@@ -108,6 +108,17 @@ training data.
 
 ## Log
 
+### 2026-12-04 — Aleesha (portal change password, branch `feature/tcl-portal`)
+- My profile has a **Change password** card (also in the profile menu).
+  Email and password accounts: Auth0 emails a secure link to set a new
+  password (`/dbconnections/change_password`, connection from the new
+  optional `VITE_AUTH0_DB_CONNECTION`); the portal never sees the password.
+  Google and other social logins: the card links to that provider's
+  security settings. Each request is in the audit log (`password_change`).
+- `GET /api/portal/me` now says how the member signs in (`sign_in`); new
+  `POST /api/portal/me/password-change` (audit only). Test added; portal
+  tests 22 passed.
+
 ### 2026-12-04 — Aleesha
 - **TCL Portal** (`frontend/`) is now a complete, fully dynamic back office
   named "TCL - Telecommunication Company Limited Portal". All 13 modules

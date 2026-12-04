@@ -356,6 +356,10 @@ export async function startPortal() {
     $('#profile-menu-button').setAttribute('aria-expanded', String(!menu.classList.contains('is-hidden')));
   });
   $$('[data-go-profile]').forEach((button) => button.addEventListener('click', () => go('profile')));
+  $$('[data-go-password]').forEach((button) => button.addEventListener('click', () => {
+    go('profile');
+    setTimeout(() => $('#password-card')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 150);
+  }));
   document.addEventListener('click', (event) => {
     if (event.target.closest('[data-dialog-close]')) closeDialog();
     if (!event.target.closest('#profile-menu') && !event.target.closest('#profile-menu-button')) {

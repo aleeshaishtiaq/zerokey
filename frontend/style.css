@@ -576,6 +576,10 @@ th[aria-sort=descending] .sort-mark::after { content: '↓'; opacity: 1; color: 
 .data-table select { min-height: 34px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
 .search-page { display: grid; gap: 6px; }
 .profile-layout { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 16px; align-items: start; }
+.password-card { grid-column: 2; display: grid; gap: 10px; justify-items: start; padding: 20px 22px; }
+.password-card h2 { font-size: 17px; margin: 0; }
+.password-card p { margin: 0; max-width: 64ch; }
+.password-card .button:disabled { opacity: .6; cursor: not-allowed; }
 .profile-card { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; padding: 28px 20px; }
 .profile-card h2 { font-size: 20px; font-weight: 800; }
 .profile-card p { color: var(--ink-3); font-weight: 600; }
@@ -652,6 +656,7 @@ th[aria-sort=descending] .sort-mark::after { content: '↓'; opacity: 1; color: 
   .global-search { width: clamp(160px, 34vw, 300px); }
   .profile-trigger-copy, .chevron { display: none; }
   .split, .send-layout, .report-layout, .profile-layout { grid-template-columns: 1fr; }
+  .password-card { grid-column: auto; }
   .ticket-controls { grid-template-columns: 1fr; }
 }
 @media (max-width: 720px) {

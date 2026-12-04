@@ -377,3 +377,13 @@ def test_connection_request_visit_and_activation(seeded):
     assert activated["status"] == "active" and len(activated["pppoe_password"]) == 12
     assert seeded.post("/api/portal/connection-requests",
                        json={**body, "cnic": "123"}).status_code == 422
+
+
+def test_password_change_request_is_audited(client):
+    me = client.get("/api/portal/me").json()
+    assert me["sign_in"]
+    assert "sub" not in me
+    assert client.post("/api/portal/me/password-change").json() == {"recorded": True}
+    log = client.get("/api/portal/audit").json()
+    items = log["items"] if isinstance(log, dict) else log
+    assert any(row["action"] == "password_change" for row in items)
