@@ -117,9 +117,11 @@ training data.
   same API address.
 - Staff "last seen" is written at most every 5 minutes instead of on every
   request (one write less per request).
-- Portal front end keeps reads for 30 seconds: going back to a page is
-  instant and identical requests made at the same moment are sent once.
-  Every save clears the cache, so saved changes always show.
+- Portal front end keeps reads for 60 seconds and, right after sign-in,
+  loads the main pages in the background (dashboard, customers, complaints,
+  jobs, invoices, packages). Opening them then needs no server request
+  (checked: 0 new requests). Identical requests at the same moment are
+  sent once, and every save clears the cache, so saved changes always show.
 - `opentelemetry-api<1.46` pinned: 1.46.0 (released 4 Dec) breaks every
   FastAPI 0.165 request (CI failed on it; the next API deploy would too).
 

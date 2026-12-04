@@ -1,5 +1,5 @@
 import { getPortalUser, signOutPortal } from '../auth.js';
-import { api, clearReadCache, onUnauthorized } from './api.js';
+import { api, clearReadCache, onUnauthorized, prefetch } from './api.js';
 import { applyPermissions, loadLookups, roleLabel, state } from './state.js';
 import { openConnectionRequestForm, openJobForm, openTicketForm } from './forms.js';
 import { $, $$, closeDialog, esc, fmt, icon, openDialog, setCustomerSearch, toast } from './ui.js';
@@ -329,6 +329,15 @@ export async function startPortal() {
   showAdmin();
   await loadLookups();
   applyPermissions();
+  prefetch([
+    ['/dashboard'], ['/devices', { page_size: 100 }],
+    ['/customers', { page: 1, page_size: 20, sort: '-created_at' }],
+    ['/tickets', { page: 1, page_size: 20, sort: '-created_at' }],
+    ...['open', 'in_progress', 'resolved', ''].map((status) => ['/tickets', { status, page_size: 1 }]),
+    ['/jobs', { page: 1, page_size: 20, sort: '-scheduled_for' }],
+    ['/invoices', { page: 1, page_size: 20, sort: '-issue_date' }],
+    ['/packages', { page_size: 100, sort: 'price' }],
+  ]);
   window.addEventListener('hashchange', route);
   window.addEventListener('portal:changed', () => {
     clearReadCache();

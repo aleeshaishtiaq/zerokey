@@ -95,11 +95,17 @@ async function send(method, path, { query, body, raw = false } = {}) {
    same request made twice at the same moment is sent once. Every change
    (POST/PUT/PATCH/DELETE) clears it, so the portal never shows old data after
    you save something. */
-const CACHE_MS = 30_000;
+const CACHE_MS = 60_000;
 const readCache = new Map();
 
+function cacheKey(path, query) {
+  const url = buildUrl(path, query);
+  url.searchParams.sort();
+  return url.toString();
+}
+
 function cachedGet(path, query) {
-  const key = buildUrl(path, query).toString();
+  const key = cacheKey(path, query);
   const hit = readCache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) {
     return hit.promise;
@@ -120,6 +126,15 @@ async function write(method, path, body) {
 
 export function clearReadCache() {
   readCache.clear();
+}
+
+/* Load the pages people open most, in the background, right after sign-in,
+   so opening them shows the data at once. Failures are ignored here; the
+   page itself shows any error when it is opened. */
+export function prefetch(requests) {
+  for (const [path, query] of requests) {
+    cachedGet(path, query).catch(() => {});
+  }
 }
 
 export const api = {
