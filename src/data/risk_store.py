@@ -5,9 +5,16 @@ Tables (created on first use, like ``telemetry_records``):
     risk_sessions  the risk agent state of every live session
     risk_events    one row per decision or state change (for the dashboard)
     risk_totp      each member's step-up secret (encrypted) and last used step
+    risk_account_locks  accounts locked after a session became CRITICAL; every
+                   API route refuses a locked account (``src/api/auth.py``)
+                   until the member enters an authenticator code
 """
 
 import json
+import logging
+import os
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
@@ -17,7 +24,9 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
-from .database import Base, get_engine
+from .database import Base, database_configured, get_engine
+
+LOGGER = logging.getLogger(__name__)
 
 
 class RiskModelRecord(Base):
@@ -70,6 +79,15 @@ class RiskTotpRecord(Base):
         DateTime(timezone=True), nullable=True)
 
 
+class RiskAccountLockRecord(Base):
+    __tablename__ = "risk_account_locks"
+
+    user_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    locked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    session_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
 def _aware(moment):
     return moment if moment is None or moment.tzinfo else moment.replace(tzinfo=timezone.utc)
 
@@ -81,7 +99,7 @@ class DatabaseRiskStore:
         self.database_url = database_url
         Base.metadata.create_all(get_engine(database_url), tables=[
             RiskModelRecord.__table__, RiskSessionRecord.__table__, RiskEventRecord.__table__,
-            RiskTotpRecord.__table__])
+            RiskTotpRecord.__table__, RiskAccountLockRecord.__table__])
 
     def _session(self):
         return Session(get_engine(self.database_url))
@@ -208,3 +226,86 @@ class DatabaseRiskStore:
                 row.failure_count = (row.failure_count or 0) + 1
             session.commit()
             return row.failure_count
+
+    def lock_account(self, user_id: str, now: datetime, reason: str | None = None,
+                     session_id=None) -> None:
+        """Lock the account (kept as it is when already locked)."""
+        with self._session() as session:
+            if session.get(RiskAccountLockRecord, user_id) is None:
+                session.add(RiskAccountLockRecord(
+                    user_id=user_id, locked_at=now, reason=reason,
+                    session_id=str(session_id) if session_id else None))
+                session.commit()
+        _remember_lock(user_id, True, self.database_url)
+
+    def get_account_lock(self, user_id: str) -> dict[str, Any] | None:
+        with self._session() as session:
+            row = session.get(RiskAccountLockRecord, user_id)
+            return _lock_dict(row) if row else None
+
+    def unlock_account(self, user_id: str) -> bool:
+        with self._session() as session:
+            row = session.get(RiskAccountLockRecord, user_id)
+            if row is not None:
+                session.delete(row)
+                session.commit()
+        _remember_lock(user_id, False, self.database_url)
+        return row is not None
+
+    def list_account_locks(self) -> list[dict[str, Any]]:
+        with self._session() as session:
+            rows = session.scalars(select(RiskAccountLockRecord)
+                                   .order_by(RiskAccountLockRecord.locked_at.desc())).all()
+            return [_lock_dict(row) for row in rows]
+
+
+def _lock_dict(row) -> dict[str, Any]:
+    return {"user_id": row.user_id, "locked_at": _aware(row.locked_at).isoformat(),
+            "reason": row.reason, "session_id": row.session_id}
+
+
+# Fast "is this account locked?" for every authenticated request. The answer is
+# cached for a few seconds per process; locking or unlocking in this process
+# updates the cache at once.
+_LOCK_CACHE_SECONDS = 10.0
+_lock_cache: dict[tuple[str, str], tuple[float, bool]] = {}
+_lock_cache_guard = threading.Lock()
+_lock_table_ready: set[str] = set()
+
+
+def _lock_key(user_id: str, database_url: str | None) -> tuple[str, str]:
+    url = database_url if database_url is not None else os.getenv("DATABASE_URL", "")
+    return (url.strip(), user_id)
+
+
+def _remember_lock(user_id: str, locked: bool, database_url: str | None = None) -> None:
+    with _lock_cache_guard:
+        _lock_cache[_lock_key(user_id, database_url)] = (
+            time.monotonic() + _LOCK_CACHE_SECONDS, locked)
+
+
+def clear_lock_cache() -> None:
+    with _lock_cache_guard:
+        _lock_cache.clear()
+
+
+def is_account_locked(user_id: str, database_url: str | None = None) -> bool:
+    """True when ZeroKey locked the account. No database configured: never locked."""
+    if not database_configured(database_url):
+        return False
+    with _lock_cache_guard:
+        cached = _lock_cache.get(_lock_key(user_id, database_url))
+    if cached and cached[0] > time.monotonic():
+        return cached[1]
+    try:
+        engine = get_engine(database_url)
+        if str(engine.url) not in _lock_table_ready:
+            RiskAccountLockRecord.__table__.create(engine, checkfirst=True)
+            _lock_table_ready.add(str(engine.url))
+        with Session(engine) as session:
+            locked = session.get(RiskAccountLockRecord, user_id) is not None
+    except Exception:  # noqa: BLE001 - a database hiccup must not lock everyone out
+        LOGGER.exception("Could not read the account lock of %s.", user_id)
+        return False
+    _remember_lock(user_id, locked, database_url)
+    return locked

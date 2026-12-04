@@ -30,6 +30,10 @@ class NotEnrolledError(LookupError):
     """The session owner has no authenticator (TOTP) set up yet."""
 
 
+class TooManyCodesError(PermissionError):
+    """The account reached ACCOUNT_FAILURE_LIMIT wrong codes in FAILURE_WINDOW."""
+
+
 def _account_locked(enrolment, now):
     start = enrolment.get("failure_window_start")
     return (start is not None and now - start < FAILURE_WINDOW
@@ -92,6 +96,12 @@ class RiskService:
         return state_from_dict(data), data
 
     def _save(self, user_id, session_id, state, data, now, result, event=True):
+        # A session that becomes CRITICAL locks the whole account: a reload, a
+        # new tab or a silent sign-in must not give a fresh, LOW session.
+        if state.critical and not data.get("critical"):
+            lock = getattr(self.store, "lock_account", None)
+            if lock is not None:
+                lock(user_id, now, result.get("note") or result.get("action"), session_id)
         extra = {k: data[k] for k in ("step_up_requested_at", "user_id", "step_up_failures")
                  if data.get(k)}
         extra.setdefault("user_id", user_id)
@@ -180,6 +190,41 @@ class RiskService:
                                   or account_failures == ACCOUNT_FAILURE_LIMIT - 1)
         result["code_accepted"] = False
         return self._save(owner, session_id, state, data, now, result)
+
+    def unlock_with_code(self, user_id, code, now=None):
+        """Unlock a locked account with the member's authenticator code.
+
+        Same check as the step-up (each code once, ``ACCOUNT_FAILURE_LIMIT``
+        wrong codes per ``FAILURE_WINDOW``), so an attacker without the
+        member's phone cannot unlock it. Returns ``{"locked": bool, ...}``.
+        """
+        now = now or datetime.now(timezone.utc)
+        lock = self.store.get_account_lock(user_id)
+        if lock is None:
+            return {"locked": False, "unlocked": False}
+        enrolment = self.store.get_totp(user_id)
+        if enrolment is None:
+            raise NotEnrolledError("no authenticator is set up for this account; "
+                                   "ask an administrator to unlock it")
+        if _account_locked(enrolment, now):
+            raise TooManyCodesError("too many wrong codes for this account; try again later "
+                                    "or ask an administrator")
+        step = verify(decrypt_secret(enrolment["secret_encrypted"]), code, now.timestamp(),
+                      enrolment.get("last_step"))
+        if step is not None and self.store.use_totp_step(user_id, step):
+            self.store.unlock_account(user_id)
+            self._lock_event(lock, user_id, now, "ACCOUNT_UNLOCKED",
+                             "account unlocked with the authenticator code")
+            return {"locked": False, "unlocked": True}
+        failures = self.store.add_totp_failure(user_id, now, FAILURE_WINDOW)
+        self._lock_event(lock, user_id, now, "SOFT_BLOCK", "wrong one-time code (unlock)")
+        return {"locked": True, "unlocked": False, "code_accepted": False,
+                "last_try": failures == ACCOUNT_FAILURE_LIMIT - 1}
+
+    def _lock_event(self, lock, user_id, now, action, note):
+        if lock.get("session_id"):
+            self.store.add_event(lock["session_id"], user_id, now,
+                                 {"risk_state": "CRITICAL", "action": action, "note": note})
 
     def honeypot(self, user_id, session_id, now=None):
         now = now or datetime.now(timezone.utc)

@@ -75,10 +75,18 @@ Newest entry first. Every chat adds an entry here at the end of its task
 - [x] Dashboard: "Live Risk" page (`dashboard/src/pages/LiveRiskPage.tsx`,
   route `/risk`) shows `GET /api/risk/sessions` and `GET /api/risk/events`
   (state, action, confidence, notes per session) - done 4 Dec (Azka).
+- [x] **Account lock after CRITICAL** (5 Dec, Azka): "Session ended" could be
+  bypassed by a reload, a new tab or "Sign in" (Auth0 / Google sign in
+  silently). Now CRITICAL locks the account on the server; every signed-in
+  route answers 423 until the member enters the authenticator code on the
+  portal sign-in page (admin fallback: `python -m src.risk.unlock_account`).
+  See `docs/risk-engine.md` > "Account lock". No new setting: the table is
+  created on first use.
 - [ ] Rehearsal (one day before the demo, on the demo laptop, L01 account):
   L01 types 2-3 min -> chip stays LOW; another member types on L01's account
   -> HIGH within about 2 min (offline replay: 6-13 windows) -> step-up fails
-  for them -> "Session ended". Also check VERY_HIGH disables and blurs the
+  for them -> "Session ended" -> reload / "Sign in" shows "Verify it's you"
+  and only L01's authenticator code unlocks it. Also check VERY_HIGH disables and blurs the
   `data-zerokey-sensitive` controls. If L01 is wrongly flagged on that
   laptop, give 20-30 min of L01 typing there and retrain (`finalize` +
   `forest_export` + `upload_models`).
@@ -107,6 +115,27 @@ rows on Aleesha's device ID) was saved under Areeba's account, so it is valid
 training data.
 
 ## Log
+
+### 2026-12-05 — Azka
+- Found with the new portal: after "Session ended", a reload, a new tab or
+  "Sign in" opened the portal again without a password (the block was only on
+  the screen, and Auth0 / Google remember the sign-in).
+- Fix: a session that becomes CRITICAL locks the account (table
+  `risk_account_locks`). `require_authorized_claims` refuses a locked account
+  with 423 on every signed-in route (telemetry, auth check, portal, risk);
+  cached 10 s per process; a database error does not lock anyone out.
+  `GET /api/risk/lock` and `POST /api/risk/unlock` (`{code}`) work while
+  locked; unlocking uses the step-up check (each code once, 10 wrong codes per
+  account per hour, then 429). Unlock and wrong codes are `risk_events` rows.
+  `GET /api/risk/locks` for the dashboard; `python -m src.risk.unlock_account
+  --list | --user <id>` for admins.
+- Portal (`frontend/auth.js`, `script.js`, `index.html`, `portal/api.js`): a
+  423 on sign-in shows "Verify it's you" with the code box (and Sign out); the
+  right code clears the ZeroKey session key and reloads, so a new session
+  starts; a 423 from any portal call reloads to that screen.
+- Dashboard Live Risk page: a red box lists locked accounts.
+- Tests: service (lock on CRITICAL, unlock, account limit, not enrolled), API
+  (423 on the shared dependency, unlock, 409 / 429, admin script); 183 passed.
 
 ### 2026-12-04 — Aleesha (portal seed on the live database, branch `fix/portal-seed-existing`)
 - `python -m src.portal.seed` failed on the live database with

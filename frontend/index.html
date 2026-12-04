@@ -47,6 +47,15 @@
           <p class="form-error" id="login-error" role="alert"></p>
           <button class="button button-primary login-submit" type="submit">Sign in with Auth0</button>
         </form>
+        <form id="unlock-form" class="is-hidden" novalidate>
+          <p class="form-error" id="unlock-error" role="alert"></p>
+          <div class="field">
+            <label for="unlock-code">Code from your authenticator app (ZeroKey)</label>
+            <input id="unlock-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" required>
+          </div>
+          <button class="button button-primary login-submit" type="submit" style="margin-top:14px">Unlock my account</button>
+          <button class="button login-submit" type="button" id="unlock-sign-out" style="margin-top:8px">Sign out</button>
+        </form>
         <p class="muted login-status" id="auth-status" role="status" aria-live="polite">Checking your session…</p>
       </div>
       <p class="login-footer">Design and Developed By Digitalization Team</p>
