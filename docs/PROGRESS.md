@@ -108,6 +108,18 @@ training data.
 
 ## Log
 
+### 2026-12-04 — Aleesha (portal server errors, branch `fix/portal-server-errors`)
+- Live portal showed "Cannot reach the TCL server" after sign-in although
+  the API and CORS answer (checked from the portal origin: health 200,
+  `/api/portal/me` 401 without a token). A server error inside a portal
+  route was answered outside the CORS middleware, so the browser blocked it.
+  Portal routes now answer such errors as JSON 500 with CORS headers and log
+  the traceback (`src/portal/router.py`).
+- `ensure_tables` lists the tables in one query and only runs `create_all`
+  when some are missing (slow per-table checks on a cold serverless
+  function), and tolerates two requests creating them at once.
+- Test `test_server_error_keeps_cors_headers`; full suite 174 passed.
+
 ### 2026-12-04 — Aleesha (portal change password, branch `feature/tcl-portal`)
 - My profile has a **Change password** card (also in the profile menu).
   Email and password accounts: Auth0 emails a secure link to set a new

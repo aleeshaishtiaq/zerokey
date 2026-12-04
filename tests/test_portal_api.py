@@ -399,3 +399,16 @@ def test_secret_key_falls_back_to_the_database_url(monkeypatch):
     monkeypatch.delenv("DATABASE_URL", raising=False)
     with pytest.raises(security.HTTPException):
         security.encrypt_secret("x")
+
+
+def test_server_error_keeps_cors_headers(client, monkeypatch):
+    from src.portal import api_core
+
+    def broken(admin):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(api_core, "_admin_out", broken)
+    response = client.get("/api/portal/me", headers={"Origin": "https://zerokey-2fvk.vercel.app"})
+    assert response.status_code == 500
+    assert "RuntimeError" in response.json()["detail"]
+    assert response.headers.get("access-control-allow-origin") == "https://zerokey-2fvk.vercel.app"
