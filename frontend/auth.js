@@ -3,6 +3,9 @@ import { createAuth0Client } from '@auth0/auth0-spa-js';
 const domain = import.meta.env.VITE_AUTH0_DOMAIN?.trim();
 const clientId = import.meta.env.VITE_AUTH0_CLIENT_ID?.trim();
 const audience = import.meta.env.VITE_AUTH0_AUDIENCE?.trim();
+const passwordConnection = (
+  import.meta.env.VITE_AUTH0_DB_CONNECTION || 'Username-Password-Authentication'
+).trim();
 const apiBaseUrl = (
   import.meta.env.VITE_API_URL || 'http://127.0.0.1:8765'
 ).trim().replace(/\/+$/, '');
@@ -42,7 +45,7 @@ export async function initializePortalAuth(onAuthorized, setStatus) {
       authorizationParams: {
         audience,
         redirect_uri: `${window.location.origin}/`,
-        scope: 'openid',
+        scope: 'openid profile email',
       },
       cacheLocation: 'memory',
       useRefreshTokens: false,
@@ -144,3 +147,62 @@ export async function signOutPortal() {
     logoutParams: { returnTo: `${window.location.origin}/` },
   });
 }
+
+export async function getPortalAccessToken() {
+  if (!auth0Client && auth0ClientPromise) {
+    auth0Client = await auth0ClientPromise;
+  }
+  if (!auth0Client) {
+    throw new Error('Sign in to the portal first.');
+  }
+  return auth0Client.getTokenSilently();
+}
+
+export async function getPortalUser() {
+  if (!auth0Client) {
+    return null;
+  }
+  try {
+    return (await auth0Client.getUser()) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/* Which Auth0 connection the signed-in user uses: "auth0" (email and password) or a social one. */
+export async function getSignInProvider() {
+  const user = await getPortalUser();
+  const sub = typeof user?.sub === 'string' ? user.sub : '';
+  return { provider: sub.includes('|') ? sub.split('|')[0] : 'auth0', email: user?.email ?? null };
+}
+
+/* Ask Auth0 to email the user a link to set a new password (database connection only).
+   The password is set on Auth0's own page; the portal never sees it. */
+export async function requestPasswordChange() {
+  const { provider, email } = await getSignInProvider();
+  if (provider !== 'auth0') {
+    throw new Error('This account signs in with an external provider; change the password there.');
+  }
+  if (!email || !domain || !clientId) {
+    throw new Error('Your account has no email address in Auth0.');
+  }
+  const response = await fetch(`https://${domain}/dbconnections/change_password`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ client_id: clientId, email, connection: passwordConnection }),
+  });
+  const text = await response.text();
+  if (!response.ok) {
+    let message = 'Auth0 could not send the email. Try again in a minute.';
+    try {
+      const body = JSON.parse(text);
+      if (body?.description || body?.error) message = String(body.description || body.error);
+    } catch {
+      /* plain text error */
+    }
+    throw new Error(message);
+  }
+  return email;
+}
+
+export const portalApiBaseUrl = apiBaseUrl;

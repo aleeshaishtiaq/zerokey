@@ -108,6 +108,62 @@ training data.
 
 ## Log
 
+### 2026-12-04 — Aleesha (portal change password, branch `feature/tcl-portal`)
+- My profile has a **Change password** card (also in the profile menu).
+  Email and password accounts: Auth0 emails a secure link to set a new
+  password (`/dbconnections/change_password`, connection from the new
+  optional `VITE_AUTH0_DB_CONNECTION`); the portal never sees the password.
+  Google and other social logins: the card links to that provider's
+  security settings. Each request is in the audit log (`password_change`).
+- `GET /api/portal/me` now says how the member signs in (`sign_in`); new
+  `POST /api/portal/me/password-change` (audit only). Test added; portal
+  tests 22 passed.
+- Deploy without new Vercel settings: `PORTAL_SECRET_KEY` now falls back to
+  a key derived from `DATABASE_URL`, and `PORTAL_DEFAULT_ROLE` defaults to
+  customer service. The portal goes to the same Vercel link
+  (zerokey-2fvk) when this branch is merged into `develop`; extension,
+  telemetry, risk engine and dashboard are unchanged. Full suite 173 passed.
+
+### 2026-12-04 — Aleesha
+- **TCL Portal** (`frontend/`) is now a complete, fully dynamic back office
+  named "TCL - Telecommunication Company Limited Portal". All 13 modules
+  (sign-in, dashboard, customers, global search, packages, billing,
+  tickets, technician jobs, network/NOC, resellers, notifications, reports,
+  settings) read and write the database through the new API routes under
+  `/api/portal` (`src/portal/`). Auth0 sign-in stays. Light theme, emerald
+  brand, animated network skyline on the dashboard, works on mobile, keyboard
+  support (`/` focuses search, Esc closes dialogs, Enter submits).
+- New tables `portal_*` are created on first use; sample data with
+  `python -m src.portal.seed` (`--reset` to start again). Details, roles,
+  billing rules and the default admin: `frontend/README.md`.
+- New env vars (appended to `.env.example`, nothing existing changed):
+  `PORTAL_SECRET_KEY` (Fernet key for stored secrets; also needed in the
+  Vercel API project) and optional `PORTAL_SUPER_ADMINS`. New dependency:
+  `bcrypt` (PPPoE password hashing).
+- CORS now also allows PUT, PATCH and DELETE (portal edits).
+- All 7 existing `data-zerokey-sensitive` controls kept with the same
+  id/class/form; the new sensitive actions (terminate, suspend, delete,
+  reset PPPoE password, disconnect, change package, save payment,
+  discount/adjustment, refund, bulk send, save settings, API key and
+  password fields) carry the attribute too. `#telemetry-status` is still in
+  the new-ticket form. Extension and TOTP code not touched.
+- Complaints: the tickets page is now "Complaints" with types for technical
+  issues, repair requests and team visits; a complaint can send a
+  technician team at once (a linked repair / team visit job). New role label
+  **Customer service** (`support`) and `PORTAL_DEFAULT_ROLE` for new staff.
+  "What you can change" removed from My profile.
+- The two study task pages (Task 0 transcription, Task 1 survey) and
+  `frontend/tasks.js` were removed from the portal on request. If a second
+  live data round needs them, restore them from git history (commit
+  `353a87a`).
+- **+ New** menu in the top bar (complaint, new connection request, package
+  change, shifting, disconnection, technician visit) and a **New connections**
+  page (`/api/portal/connection-requests`). Activating a pending connection
+  makes the PPPoE login and shows it once.
+- Tests: `tests/test_portal_api.py` (21 tests, SQLite).
+- Open: put `PORTAL_SECRET_KEY` in `.env` and in Vercel, run the seed once
+  against Supabase, then sign in with the seeded admin account.
+
 ### 2026-12-04 — Azka
 - Admin dashboard: new **Live Risk** page (sidebar link under Telemetry,
   route `/risk`, `dashboard/src/pages/LiveRiskPage.tsx`). Count of sessions per
