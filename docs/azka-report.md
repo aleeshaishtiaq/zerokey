@@ -159,3 +159,17 @@ Aakhri update: 3 Dec 2026, raat (TOTP code ke baad)
   par click se timeline (LOW -> HIGH -> "wrong one-time code" -> LOW waghera).
   Har 15 second mein refresh. Sirf dikhata hai, kuch badalta nahi.
 - Agla: dashboard PR merge, phir rehearsal (Qadam 7).
+
+### 5 Dec 2026
+- Aleesha ne portal naye siray se banaya (back office). Us ke saath ek
+  kamzori pakri gayi: "Session ended" ke baad reload, naya tab ya "Sign in"
+  se bina password portal phir khul jata tha (block sirf screen par tha, aur
+  Auth0 / Google login yaad rakhte hain).
+- Hal: CRITICAL par **account lock** (server par). Lock ke dauraan har API
+  423 deti hai; portal ki sign-in screen "Verify it's you" dikhati hai aur
+  sirf member ke Google Authenticator ka code account kholta hai. Ghalat
+  codes ki wahi hadd (10 fi ghanta). Admin ke liye
+  `python -m src.risk.unlock_account`. Dashboard par locked accounts ka
+  laal box. 183 tests pass.
+- Agla: PR merge, phir rehearsal mein ye bhi test: Session ended -> reload ->
+  code maange -> sahi code se khule.

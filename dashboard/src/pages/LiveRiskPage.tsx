@@ -15,6 +15,7 @@ const ACTION_LABELS: Record<string, string> = {
   STEP_UP: 'Step-up (code asked)',
   LOSS_OF_PRIVILEGES: 'Loss of privileges',
   SOFT_BLOCK: 'Session ended',
+  ACCOUNT_UNLOCKED: 'Account unlocked',
 };
 
 // Shapes of GET /api/risk/sessions and GET /api/risk/events (src/data/risk_store.py).
@@ -23,6 +24,13 @@ interface RiskSession {
   user_id: string;
   risk_state: string;
   updated_at: string;
+}
+
+interface AccountLock {
+  user_id: string;
+  locked_at: string;
+  reason: string | null;
+  session_id: string | null;
 }
 
 interface RiskEvent {
@@ -71,6 +79,7 @@ export function LiveRiskPage() {
   const { getAccessTokenSilently } = useAuth0();
   const [sessions, setSessions] = useState<RiskSession[]>([]);
   const [recent, setRecent] = useState<RiskEvent[]>([]);
+  const [locks, setLocks] = useState<AccountLock[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [timeline, setTimeline] = useState<RiskEvent[]>([]);
   const [loading, setLoading] = useState(true);
@@ -96,12 +105,14 @@ export function LiveRiskPage() {
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      const [sessionRows, eventRows] = await Promise.all([
+      const [sessionRows, eventRows, lockRows] = await Promise.all([
         getJson<RiskSession[]>('/api/risk/sessions?limit=50'),
         getJson<RiskEvent[]>('/api/risk/events?limit=500'),
+        getJson<AccountLock[]>('/api/risk/locks'),
       ]);
       setSessions(sessionRows);
       setRecent(eventRows);
+      setLocks(lockRows);
       if (selected) {
         const params = new URLSearchParams({ session_id: selected, limit: '200' });
         setTimeline(await getJson<RiskEvent[]>(`/api/risk/events?${params}`));
@@ -182,6 +193,27 @@ export function LiveRiskPage() {
             </div>
           ))}
         </div>
+
+        {locks.length > 0 && (
+          <div role="status" className="rounded-xl border border-red-200 bg-red-50 p-4">
+            <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-red-800">
+              <ShieldAlert className="h-4 w-4" />
+              {locks.length} locked account{locks.length === 1 ? '' : 's'}
+            </div>
+            <p className="mb-2 text-xs text-red-700">
+              Locked after a CRITICAL session. The member unlocks with their authenticator code on the
+              portal; an administrator can run <code>python -m src.risk.unlock_account</code>.
+            </p>
+            <ul className="space-y-1 text-sm text-red-800">
+              {locks.map((lock) => (
+                <li key={lock.user_id} title={lock.user_id}>
+                  {shortUser(lock.user_id)} · {lock.reason ?? 'no reason'} · locked{' '}
+                  {timeAgo(lock.locked_at, now)}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         {alerts.length > 0 && (
           <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4">

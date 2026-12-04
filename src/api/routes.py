@@ -19,10 +19,10 @@ from pydantic import (
 )
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
-from .auth import require_authorized_user
+from .auth import require_authorized_user, require_user_even_if_locked
 from .settings import resolve_repository_path
 from ..data.risk_store import DatabaseRiskStore
-from ..risk.service import NotEnrolledError, RiskService
+from ..risk.service import NotEnrolledError, RiskService, TooManyCodesError
 from ..risk.totp import TotpConfigError
 from ..data.database import (
     database_configured,
@@ -253,6 +253,52 @@ def risk_step_up(
         LOGGER.error("Step-up code check is not configured: %s", error)
         raise HTTPException(status_code=503, detail="The step-up code check is not configured.") \
             from error
+
+
+class UnlockCode(FeatureModel):
+    code: str = Field(pattern=r"^[0-9]{6}$")
+
+
+@router.get("/risk/lock")
+def risk_lock_status(
+    user_id: str = Depends(require_user_even_if_locked),
+) -> dict[str, object]:
+    """Whether ZeroKey locked the signed-in account (works while locked)."""
+    lock = _require_risk_service().store.get_account_lock(user_id)
+    if lock is None:
+        return {"locked": False}
+    return {"locked": True, "locked_at": lock["locked_at"], "reason": lock["reason"]}
+
+
+@router.post("/risk/unlock")
+def risk_unlock(
+    body: UnlockCode,
+    user_id: str = Depends(require_user_even_if_locked),
+) -> dict[str, object]:
+    """Unlock the signed-in account with its authenticator code (TOTP).
+
+    A wrong code keeps it locked (``last_try`` warns before the account limit);
+    after ten wrong codes in an hour no code is accepted until the hour ends.
+    """
+    service = _require_risk_service()
+    try:
+        return service.unlock_with_code(user_id, body.code)
+    except NotEnrolledError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except TooManyCodesError as error:
+        raise HTTPException(status_code=429, detail=str(error)) from error
+    except TotpConfigError as error:
+        LOGGER.error("Unlock code check is not configured: %s", error)
+        raise HTTPException(status_code=503, detail="The unlock code check is not configured.") \
+            from error
+
+
+@router.get("/risk/locks")
+def risk_locks(
+    _: str = Depends(require_authorized_user),
+) -> list[dict[str, object]]:
+    """Accounts ZeroKey has locked (for the admin dashboard)."""
+    return _require_risk_service().store.list_account_locks()
 
 
 @router.post("/risk/honeypot")

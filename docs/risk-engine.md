@@ -24,7 +24,7 @@ Model results: `docs/model-results.md`.
 | MEDIUM | above `t_eer`, or one decision above `t_strict` | MONITOR (amber chip) |
 | HIGH | 2 decisions in a row above `t_strict` | STEP_UP ("Verify it's you": 6-digit authenticator code) |
 | VERY_HIGH | 3 in a row above `t_very_high` | LOSS_OF_PRIVILEGES: every `data-zerokey-sensitive` control is disabled and blurred silently, the rest of the page stays readable |
-| CRITICAL | step-up cancelled, 5 wrong codes, another account, or a honeypot was touched | SOFT_BLOCK: "Session ended" notice, the page no longer accepts input, collection stops |
+| CRITICAL | step-up cancelled, 5 wrong codes, another account, or a honeypot was touched | SOFT_BLOCK: "Session ended" notice, the page no longer accepts input, collection stops; **the account is locked** (see "Account lock") |
 
    A passed step-up sets the session back to LOW. A model whose validation EER
    is above 0.35 is not used (today: L03 mouse). The Shadow Environment for
@@ -85,6 +85,29 @@ the table `risk_totp` with the last used time step, so a code works only once.
 3. The old variable `STEP_UP_REQUIRE_MFA` and the Auth0 MFA / Action setup are
    no longer used (the variable can be deleted in Vercel).
 
+## Account lock (after CRITICAL)
+
+"Session ended" alone was only on the screen: a reload, a new tab or "Sign in"
+(Auth0 / Google remember the sign-in, so no password is asked) gave a new LOW
+session. So a session that becomes CRITICAL now **locks the account** on the
+server (table `risk_account_locks`):
+
+- Every API route that needs sign-in (telemetry, `/api/auth/check`, all
+  `/api/portal/...` routes, the risk routes) answers **423 Locked** for that
+  account. The check is in `require_authorized_claims` (`src/api/auth.py`),
+  cached for 10 seconds per server process.
+- The portal sign-in page then shows **"Verify it's you"** with a box for the
+  authenticator code. The right code (`POST /api/risk/unlock`) unlocks the
+  account and starts a new ZeroKey session; a wrong code keeps it locked. The
+  account limit of the step-up applies (10 wrong codes in an hour, then no
+  code is accepted until the hour is over, HTTP 429). Without the member's
+  phone an attacker cannot get back in, even with a silent sign-in.
+- Only `GET /api/risk/lock` and `POST /api/risk/unlock` work while locked.
+- The dashboard's Live Risk page lists locked accounts (`GET /api/risk/locks`).
+- An administrator can unlock an account (lost phone, not enrolled) with
+  `python -m src.risk.unlock_account --user "<id>"` (`--list` shows them),
+  after checking with the member.
+
 ## Portal contract
 
 Every control that should stop working under LOSS_OF_PRIVILEGES (submit,
@@ -107,8 +130,11 @@ attribute and the portal address stays the same.
 | `GET /api/risk/session/{session_id}` | current state of one session |
 | `GET /api/risk/sessions?limit=20` | latest sessions (dashboard) |
 | `GET /api/risk/events?session_id=&limit=100` | decisions and state changes (dashboard) |
+| `GET /api/risk/lock` | is the signed-in account locked (works while locked) |
+| `POST /api/risk/unlock` | `{code}` (6 digits): unlock with the authenticator code (works while locked) |
+| `GET /api/risk/locks` | locked accounts (dashboard) |
 
-Tables `risk_models`, `risk_sessions`, `risk_events`, `risk_totp` are created on first use;
+Tables `risk_models`, `risk_sessions`, `risk_events`, `risk_totp`, `risk_account_locks` are created on first use;
 nothing existing is changed or deleted. Risk scoring never blocks a telemetry
 upload.
 
