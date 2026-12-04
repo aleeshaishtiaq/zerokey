@@ -4,3 +4,5 @@ PyJWT[crypto]>=2.9,<3
 SQLAlchemy>=2.0,<3
 psycopg2-binary>=2.9,<3
 bcrypt>=4.1,<6
+# FastAPI 0.165 request telemetry breaks with opentelemetry-api 1.46.0 (get_logger signature).
+opentelemetry-api<1.46
