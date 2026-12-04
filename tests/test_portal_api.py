@@ -412,3 +412,17 @@ def test_server_error_keeps_cors_headers(client, monkeypatch):
     assert response.status_code == 500
     assert "RuntimeError" in response.json()["detail"]
     assert response.headers.get("access-control-allow-origin") == "https://zerokey-2fvk.vercel.app"
+
+
+def test_seed_keeps_what_the_live_portal_already_wrote(client):
+    from sqlalchemy.orm import Session
+    from src.data.database import get_engine
+
+    me = client.get("/api/portal/me").json()  # first sign-in: super admin
+    assert me["role"] == "super_admin"
+    client.get("/api/portal/dashboard")  # writes billing_last_run
+    with Session(get_engine(), expire_on_commit=False) as session:
+        summary = seed(session, customers=30)
+    assert summary
+    assert client.get("/api/portal/me").json()["role"] == "super_admin"
+    assert client.get("/api/portal/customers").json()["total"] >= 30

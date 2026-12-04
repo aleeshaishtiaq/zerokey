@@ -131,11 +131,16 @@ def seed(session: Session, *, today: date | None = None, customers: int = 120,
     now = datetime.now(timezone.utc)
     seeded_password = hash_password("Tcl-Seed-Only-1")
 
+    # The live portal may already have written settings and its first staff
+    # member (who is then the super admin): keep those, add only what is missing.
+    existing = set(session.scalars(select(Setting.key)))
     for key, value in DEFAULT_SETTINGS.items():
-        session.add(Setting(key=key, value=value))
-    subject = _default_admin_subject() or "seed|tcl-administrator"
-    session.add(Admin(sub=subject, name="TCL Administrator", email="admin@tcl.com.pk",
-                      role="super_admin", active=True))
+        if key not in existing:
+            session.add(Setting(key=key, value=value))
+    if not session.scalar(select(func.count(Admin.id))):
+        subject = _default_admin_subject() or "seed|tcl-administrator"
+        session.add(Admin(sub=subject, name="TCL Administrator", email="admin@tcl.com.pk",
+                          role="super_admin", active=True))
 
     areas: dict[str, list[Area]] = {}
     for city, names in AREAS.items():
