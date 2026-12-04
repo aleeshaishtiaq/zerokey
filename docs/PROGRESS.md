@@ -108,6 +108,19 @@ training data.
 
 ## Log
 
+### 2026-12-04 — Aleesha (portal seed on the live database, branch `fix/portal-seed-existing`)
+- `python -m src.portal.seed` failed on the live database with
+  "duplicate key ... portal_settings (billing_last_run)": the live portal had
+  already written settings and its first staff member. The seed now keeps
+  existing settings and only adds the sample "TCL Administrator" when there
+  is no staff yet, so the first person who signed in stays super admin.
+  Test `test_seed_keeps_what_the_live_portal_already_wrote`.
+- Seeding Supabase (Sydney) row by row took many minutes. On Postgres the
+  seed now builds the sample data in a local in-memory database and copies
+  each table in a few large batches (one transaction), then moves the id
+  sequences past the copied rows. Test
+  `test_seed_copies_in_batches_and_keeps_existing_rows`.
+
 ### 2026-12-04 — Aleesha (faster live portal, branch `perf/api-near-database`)
 - The live portal was slow because every database query travelled between
   the API's Vercel region (default, US) and Supabase in Sydney

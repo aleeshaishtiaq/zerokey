@@ -412,3 +412,42 @@ def test_server_error_keeps_cors_headers(client, monkeypatch):
     assert response.status_code == 500
     assert "RuntimeError" in response.json()["detail"]
     assert response.headers.get("access-control-allow-origin") == "https://zerokey-2fvk.vercel.app"
+
+
+def test_seed_keeps_what_the_live_portal_already_wrote(client):
+    from sqlalchemy.orm import Session
+    from src.data.database import get_engine
+
+    me = client.get("/api/portal/me").json()  # first sign-in: super admin
+    assert me["role"] == "super_admin"
+    client.get("/api/portal/dashboard")  # writes billing_last_run
+    with Session(get_engine(), expire_on_commit=False) as session:
+        summary = seed(session, customers=30)
+    assert summary
+    assert client.get("/api/portal/me").json()["role"] == "super_admin"
+    assert client.get("/api/portal/customers").json()["total"] >= 30
+
+
+def test_seed_copies_in_batches_and_keeps_existing_rows(client):
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.orm import Session
+    from sqlalchemy.pool import StaticPool
+    from src.data.database import get_engine
+    from src.portal import seed as seed_module
+    from src.portal.models import AuditLog, Customer, PortalBase
+
+    client.get("/api/portal/me")  # live staff member and settings already exist
+    client.get("/api/portal/dashboard")
+    client.post("/api/portal/me/password-change")  # an audit row too
+    local = create_engine("sqlite://", poolclass=StaticPool,
+                          connect_args={"check_same_thread": False})
+    PortalBase.metadata.create_all(local)
+    with Session(local, expire_on_commit=False) as session:
+        seed(session, customers=30)
+    seed_module._copy_to(get_engine(), local)
+    assert client.get("/api/portal/me").json()["role"] == "super_admin"
+    assert client.get("/api/portal/customers").json()["total"] >= 30
+    with Session(get_engine()) as session:
+        assert session.scalars(select(Customer)).first() is not None
+        actions = set(session.scalars(select(AuditLog.action)))
+    assert "password_change" in actions
