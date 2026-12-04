@@ -17,8 +17,9 @@ import sys
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import BigInteger, Integer, create_engine, func, select, text
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
 
 from ..api import settings as _env  # noqa: F401  (loads .env)
 from ..data.database import database_configured, get_engine
@@ -429,6 +430,42 @@ def seed(session: Session, *, today: date | None = None, customers: int = 120,
     }
 
 
+def _copy_to(target, source) -> None:
+    """Copy every portal table from ``source`` into ``target`` in one transaction.
+
+    Used for a far-away Postgres (Supabase): the sample data is built in a
+    local in-memory database first, then each table is sent in a few large
+    batches instead of thousands of single-row round trips.
+    """
+    referenced = {fk.column.table.name for table in PortalBase.metadata.sorted_tables
+                  for fk in table.foreign_keys}
+    with source.connect() as read, target.begin() as write:
+        for table in PortalBase.metadata.sorted_tables:
+            rows = [dict(row._mapping) for row in read.execute(table.select())]
+            if not rows:
+                continue
+            existing = write.scalar(select(func.count()).select_from(table)) or 0
+            if table.name == Setting.__tablename__:
+                have = set(write.scalars(select(table.c.key)))
+                rows = [r for r in rows if r["key"] not in have]
+            elif table.name == Admin.__tablename__ and existing:
+                continue  # keep the staff who already signed in
+            elif existing:
+                if table.name in referenced:
+                    raise RuntimeError(f"{table.name} already has rows; run with --reset.")
+                for row in rows:
+                    row.pop("id", None)
+            if rows:
+                write.execute(table.insert(), rows)
+        for table in PortalBase.metadata.sorted_tables:
+            if target.dialect.name != "postgresql":
+                break
+            if "id" in table.c and isinstance(table.c.id.type, (BigInteger, Integer)):
+                write.execute(text(
+                    f"SELECT setval(pg_get_serial_sequence('{table.name}', 'id'), "
+                    f"(SELECT COALESCE(MAX(id), 1) FROM {table.name}))"))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Seed the TCL Portal tables with sample data.")
     parser.add_argument("--reset", action="store_true",
@@ -447,7 +484,18 @@ def main(argv: list[str] | None = None) -> int:
         if session.scalar(select(func.count(Package.id))):
             print("The portal already has data. Run again with --reset to replace it.")
             return 1
-        summary = seed(session, customers=max(10, min(args.customers, 2000)))
+    customers = max(10, min(args.customers, 2000))
+    if engine.dialect.name == "postgresql":
+        print("Building the sample data here, then sending it in a few batches...")
+        local = create_engine("sqlite://", poolclass=StaticPool,
+                              connect_args={"check_same_thread": False})
+        PortalBase.metadata.create_all(local)
+        with Session(local, expire_on_commit=False) as session:
+            summary = seed(session, customers=customers)
+        _copy_to(engine, local)
+    else:
+        with Session(engine, expire_on_commit=False) as session:
+            summary = seed(session, customers=customers)
     for key, value in summary.items():
         print(f"{key.replace('_', ' ')}: {value}")
     if not _default_admin_subject():
