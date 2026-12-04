@@ -21,6 +21,9 @@ from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from .auth import require_authorized_user
 from .settings import resolve_repository_path
+from ..data.risk_store import DatabaseRiskStore
+from ..risk.service import NotEnrolledError, RiskService
+from ..risk.totp import TotpConfigError
 from ..data.database import (
     database_configured,
     export_telemetry as db_export_telemetry,
@@ -75,6 +78,29 @@ class MouseFeatures(FeatureModel):
     coalesced_events_per_move: float | None = Field(default=None, ge=0)
     wheel_event_count: int | None = Field(default=None, ge=0)
     wheel_smooth_ratio: float | None = Field(default=None, ge=0, le=1)
+    # Feature set v2 and mouse v3 (extension 1.6.0+). Optional for older extensions.
+    speed_px_per_second_std: float | None = Field(default=None, ge=0)
+    speed_px_per_second_median: float | None = Field(default=None, ge=0)
+    speed_px_per_second_p90: float | None = Field(default=None, ge=0)
+    acceleration_px_per_second2_mean: float | None = Field(default=None, ge=0)
+    acceleration_px_per_second2_std: float | None = Field(default=None, ge=0)
+    acceleration_px_per_second2_p90: float | None = Field(default=None, ge=0)
+    jerk_px_per_second3_mean: float | None = Field(default=None, ge=0)
+    jerk_px_per_second3_median: float | None = Field(default=None, ge=0)
+    jerk_px_per_second3_p90: float | None = Field(default=None, ge=0)
+    right_click_count: int | None = Field(default=None, ge=0)
+    stroke_count: int | None = Field(default=None, ge=0)
+    stroke_duration_ms_median: float | None = Field(default=None, ge=0)
+    stroke_length_px_median: float | None = Field(default=None, ge=0)
+    stroke_efficiency_mean: float | None = Field(default=None, ge=0, le=1)
+    stroke_efficiency_median: float | None = Field(default=None, ge=0, le=1)
+    stroke_deviation_ratio_median: float | None = Field(default=None, ge=0)
+    stroke_curvature_rad_per_px_median: float | None = Field(default=None, ge=0)
+    stroke_peak_speed_px_per_second_median: float | None = Field(default=None, ge=0)
+    stroke_time_to_peak_ratio_median: float | None = Field(default=None, ge=0, le=1)
+    stroke_horizontal_share: float | None = Field(default=None, ge=0, le=1)
+    click_stroke_share: float | None = Field(default=None, ge=0, le=1)
+    pause_before_click_ms_median: float | None = Field(default=None, ge=0)
 
 
 class KeyboardFeatures(FeatureModel):
@@ -89,6 +115,13 @@ class KeyboardFeatures(FeatureModel):
     pause_duration_ms_mean: float | None = Field(default=None, ge=0)
     inter_key_interval_ms_stddev: float | None = Field(default=None, ge=0)
     rollover_ratio: float = Field(ge=0, le=1)
+    # Feature set v2 (extension 1.6.0+). Optional for older extensions.
+    backspace_rate: float | None = Field(default=None, ge=0, le=1)
+    dwell_time_ms_median: float | None = Field(default=None, ge=0)
+    pp_latency_ms_median: float | None = Field(default=None, ge=0)
+    rp_latency_ms_median: float | None = Field(default=None, ge=0)
+    rr_latency_ms_mean: float | None = Field(default=None, ge=0)
+    rr_latency_ms_median: float | None = Field(default=None, ge=0)
 
 
 class TelemetryPayload(FeatureModel):
@@ -116,7 +149,7 @@ class TelemetryPayload(FeatureModel):
 def receive_telemetry(
     payload: TelemetryPayload,
     user_id: str = Depends(require_authorized_user),
-) -> dict[str, str]:
+) -> dict[str, object]:
     record: dict[str, object] = {
         **payload.model_dump(mode="json"),
         "user_id": user_id,
@@ -148,7 +181,114 @@ def receive_telemetry(
                 detail="Unable to persist the telemetry record.",
             ) from error
 
-    return {"status": "accepted"}
+    response: dict[str, object] = {"status": "accepted"}
+    risk = _score_window(user_id, payload)
+    if risk is not None:
+        response["risk"] = risk
+    return response
+
+
+# --------------------------------------------------------------------------
+# Risk (scoring, risk state and protection action per session)
+# --------------------------------------------------------------------------
+def _risk_service() -> RiskService | None:
+    return RiskService(DatabaseRiskStore()) if database_configured() else None
+
+
+def _require_risk_service() -> RiskService:
+    service = _risk_service()
+    if service is None:
+        raise HTTPException(status_code=503, detail="Risk scoring needs DATABASE_URL.")
+    return service
+
+
+def _score_window(user_id: str, payload: TelemetryPayload) -> dict[str, object] | None:
+    """Risk decision for one window; never fails the telemetry upload."""
+    try:
+        service = _risk_service()
+        if service is None:
+            return None
+        return service.process_window(
+            user_id,
+            str(payload.session_id),
+            payload.keyboard_features.model_dump(),
+            payload.mouse_features.model_dump(),
+        )
+    except Exception:  # noqa: BLE001 - scoring must not lose the telemetry
+        LOGGER.exception("Risk scoring failed for session %s.", payload.session_id)
+        return None
+
+
+class SessionReference(FeatureModel):
+    session_id: UUID
+
+
+class StepUpCode(SessionReference):
+    # The 6-digit code of the member's authenticator app; leave it out (or
+    # null) when the user cancels the step-up.
+    code: str | None = Field(default=None, pattern=r"^[0-9]{6}$")
+
+
+@router.post("/risk/step-up")
+def risk_step_up(
+    body: StepUpCode,
+    user_id: str = Depends(require_authorized_user),
+) -> dict[str, object]:
+    """Check the step-up one-time code (TOTP) for a HIGH session.
+
+    The right code of the session owner sets the session back to LOW (each
+    code works once). A wrong code keeps it HIGH; ``last_try`` is true when
+    the next wrong code ends the session. Five wrong codes in the session, ten
+    for the account within an hour, a cancel (no code) or another account make
+    the session CRITICAL (soft block). See docs/risk-engine.md.
+    """
+    service = _require_risk_service()
+    try:
+        return service.step_up(user_id, str(body.session_id), body.code)
+    except NotEnrolledError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except TotpConfigError as error:
+        LOGGER.error("Step-up code check is not configured: %s", error)
+        raise HTTPException(status_code=503, detail="The step-up code check is not configured.") \
+            from error
+
+
+@router.post("/risk/honeypot")
+def risk_honeypot(
+    body: SessionReference,
+    user_id: str = Depends(require_authorized_user),
+) -> dict[str, object]:
+    return _require_risk_service().honeypot(user_id, str(body.session_id))
+
+
+@router.get("/risk/session/{session_id}")
+def risk_session(
+    session_id: UUID,
+    _: str = Depends(require_authorized_user),
+) -> dict[str, object]:
+    current = _require_risk_service().current(str(session_id))
+    if current is None:
+        raise HTTPException(status_code=404, detail="No risk decisions for this session yet.")
+    return current
+
+
+@router.get("/risk/sessions")
+def risk_sessions(
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    _: str = Depends(require_authorized_user),
+) -> list[dict[str, object]]:
+    return _require_risk_service().store.list_sessions(limit)
+
+
+@router.get("/risk/events")
+def risk_events(
+    session_id: UUID | None = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    _: str = Depends(require_authorized_user),
+) -> list[dict[str, object]]:
+    return _require_risk_service().store.list_events(session_id, limit)
 
 
 @router.get("/telemetry/recent")

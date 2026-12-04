@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from . import settings  # noqa: F401  (loads .env before routes reads it)
 from .routes import router
+from ..portal.router import portal_router
 
 configured_origins = os.getenv("CORS_ALLOWED_ORIGINS", "")
 configured_allowed_origins = [
@@ -41,7 +42,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
     allow_credentials=False,
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
 )
 app.include_router(router, prefix="/api")
+app.include_router(portal_router, prefix="/api")
