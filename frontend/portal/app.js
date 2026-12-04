@@ -1,5 +1,5 @@
 import { getPortalUser, signOutPortal } from '../auth.js';
-import { api, onUnauthorized } from './api.js';
+import { api, clearReadCache, onUnauthorized } from './api.js';
 import { applyPermissions, loadLookups, roleLabel, state } from './state.js';
 import { openConnectionRequestForm, openJobForm, openTicketForm } from './forms.js';
 import { $, $$, closeDialog, esc, fmt, icon, openDialog, setCustomerSearch, toast } from './ui.js';
@@ -330,7 +330,10 @@ export async function startPortal() {
   await loadLookups();
   applyPermissions();
   window.addEventListener('hashchange', route);
-  window.addEventListener('portal:changed', () => route());
+  window.addEventListener('portal:changed', () => {
+    clearReadCache();
+    route();
+  });
   await route();
   refreshBell();
   setInterval(refreshBell, 60_000);
