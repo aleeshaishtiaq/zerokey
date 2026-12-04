@@ -33,6 +33,7 @@ def client(tmp_path, monkeypatch):
     test_client.identity = identity
     yield test_client
     app.dependency_overrides.clear()
+    os.environ.pop("PORTAL_SUPER_ADMINS", None)
     portal_db._ready.discard(url)
 
 
@@ -41,6 +42,7 @@ def seeded(client):
     from sqlalchemy.orm import Session
     from src.data.database import get_engine
 
+    os.environ["PORTAL_SUPER_ADMINS"] = SUPER["sub"]
     portal_db.ensure_tables()
     with Session(get_engine(), expire_on_commit=False) as session:
         seed(session, customers=30)
@@ -323,3 +325,30 @@ def test_seed_has_pakistani_sample_data(seeded):
         assert all(c.mobile.startswith("03") for c in session.query(Customer))
     assert os.environ["DATABASE_URL"].startswith("sqlite")
     assert PortalBase.metadata.tables
+
+
+def test_complaint_with_team_visit_and_customer_service_role(seeded, monkeypatch):
+    lookups = _lookups(seeded)
+    monkeypatch.setenv("PORTAL_DEFAULT_ROLE", "support")
+    seeded.identity["claims"] = {"sub": "auth0|customer-service", "name": "Desk Agent"}
+    me = seeded.get("/api/portal/me").json()
+    assert me["role"] == "support"
+    assert me["permissions"]["tickets"] and me["permissions"]["jobs"]
+    assert not me["permissions"]["settings"] and not me["permissions"]["delete"]
+    customer = seeded.get("/api/portal/customers?status=active&page_size=1").json()["items"][0]
+    missing_time = seeded.post("/api/portal/tickets", json={
+        "customer_id": customer["id"], "subject": "Fibre cut outside house",
+        "category": "repair_request", "schedule_visit": True})
+    assert missing_time.status_code == 422
+    created = seeded.post("/api/portal/tickets", json={
+        "customer_id": customer["id"], "subject": "Fibre cut outside house",
+        "category": "repair_request", "priority": "high",
+        "technician_id": lookups["technicians"][0]["id"], "schedule_visit": True,
+        "visit_kind": "team_visit", "visit_at": "2026-12-06T11:00:00+05:00"})
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert body["job_no"].startswith("JOB-") and body["status"] == "in_progress"
+    jobs = seeded.get("/api/portal/jobs", params={"q": body["job_no"]}).json()["items"]
+    assert jobs[0]["kind"] == "team_visit" and jobs[0]["ticket_id"] == body["id"]
+    assert seeded.put("/api/portal/settings", json={"late_fee": 1}).status_code == 403
+    assert seeded.delete(f"/api/portal/customers/{customer['id']}").status_code == 403

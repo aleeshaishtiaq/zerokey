@@ -19,10 +19,13 @@ CITIES = ("Islamabad", "Rawalpindi", "Lahore", "Karachi")
 CUSTOMER_STATUSES = ("pending", "active", "suspended", "terminated")
 CONNECTION_TYPES = ("fiber", "wireless", "dsl")
 PAYMENT_METHODS = ("cash", "jazzcash", "easypaisa", "bank_transfer", "card")
-TICKET_CATEGORIES = ("no_internet", "slow_speed", "billing", "hardware", "relocation", "other")
+TICKET_CATEGORIES = (
+    "no_internet", "slow_speed", "technical_issue", "repair_request", "team_visit", "billing",
+    "hardware", "relocation", "other",
+)
 PRIORITIES = ("low", "medium", "high", "urgent")
 TICKET_STATUSES = ("open", "in_progress", "resolved", "closed")
-JOB_KINDS = ("installation", "repair", "relocation", "disconnection", "survey")
+JOB_KINDS = ("installation", "repair", "team_visit", "relocation", "disconnection", "survey")
 JOB_STATUSES = ("scheduled", "en_route", "in_progress", "completed", "cancelled")
 TECH_STATUSES = ("available", "on_job", "off_duty")
 DEVICE_KINDS = ("olt", "router", "switch", "nas", "ap")
@@ -237,6 +240,9 @@ class TicketIn(Body):
     priority: Literal[PRIORITIES] = "medium"
     technician_id: int | None = Field(default=None, ge=1)
     message: str | None = Field(default=None, max_length=4000)
+    schedule_visit: bool = False
+    visit_kind: Literal["repair", "team_visit", "installation", "relocation", "survey"] = "repair"
+    visit_at: datetime | None = None
 
 
 class TicketPatch(Body):

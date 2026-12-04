@@ -25,8 +25,8 @@ read from the database through the API. Nothing on screen is hard-coded.
 | Global search | Type in the top bar (or press `/`) to search customers, invoices, receipts, tickets, jobs, devices and resellers. |
 | Packages | Speed plans with price, data limit, speed after the limit (FUP) and how many subscribers each plan has. Create, edit, archive or delete a plan. |
 | Billing | Monthly invoices are made automatically. Late fees and auto-suspend for overdue accounts. Payments by cash, JazzCash, Easypaisa, bank transfer or card. Discounts, credits, extra charges, refunds and voiding an invoice. Invoices and receipts can be printed or saved as PDF. |
-| Support tickets | Category, priority, SLA timer (urgent 4 h, high 8 h, medium 24 h, low 72 h), technician assignment, a conversation thread with internal notes, and status changes. |
-| Technician jobs | Installation, repair, relocation, disconnection and survey visits. Filters for today, upcoming and past. Status changes, materials used, and the technicians list. |
+| Complaints | New complaints for no internet, slow speed, technical issues, repair requests, team visit requests, billing and more. Priority with an SLA timer (urgent 4 h, high 8 h, medium 24 h, low 72 h), technician assignment, a conversation thread with internal notes, and status changes. While registering a complaint you can send a technician team at once: a repair or team visit job is created and linked to the complaint. |
+| Technician jobs | Installation, repair, team visit, relocation, disconnection and survey visits. Filters for today, upcoming and past. Status changes, materials used, and the technicians list. |
 | Network (NOC) | Routers, OLTs, NAS and switches with status, CPU and uptime. Alerts with acknowledge and resolve. IP pools with usage and overlap checks. |
 | Resellers | Partners with commission, balance, recharges and linked customers. |
 | Notifications | SMS and email templates with placeholders, and bulk sending to chosen customers, all active customers, overdue or suspended customers, or one area. Includes the message log. |
@@ -35,11 +35,14 @@ read from the database through the API. Nothing on screen is hard-coded.
 
 ### Roles
 
-The first person who signs in becomes the **super admin**. Everyone else in
-`AUTH0_ALLOWED_SUBJECTS` starts as a **viewer**. A super admin can change
-their role in Settings > Staff access. Roles: super admin (everything),
-billing, support, NOC, viewer (read only). Subjects listed in
-`PORTAL_SUPER_ADMINS` are always super admins.
+Roles: super admin (everything), billing, **customer service** (customers,
+complaints, technician visits and messages), network (NOC) and viewer (read
+only). Subjects listed in `PORTAL_SUPER_ADMINS` are always super admins. New
+staff get the role in `PORTAL_DEFAULT_ROLE` on their first sign-in (viewer
+when it is empty); a super admin can change it in Settings > Staff access.
+Settings is only shown to super admins, and export buttons only to roles that
+may export. On a database with no staff yet, the first person to sign in
+becomes the super admin.
 
 ## Security
 
@@ -89,7 +92,8 @@ billing, support, NOC, viewer (read only). Subjects listed in
    ```
    DATABASE_URL=...            # already used by ZeroKey
    PORTAL_SECRET_KEY=...       # see below
-   PORTAL_SUPER_ADMINS=        # optional, comma-separated Auth0 subjects
+   PORTAL_SUPER_ADMINS=        # comma-separated Auth0 subjects of super admins
+   PORTAL_DEFAULT_ROLE=        # optional: support (customer service), billing, noc or viewer
    ```
 
    Make the key once with:
@@ -146,12 +150,13 @@ local portal uses the local API. Production uses the deployed API.
 No password is stored in the portal. Staff sign in with Auth0:
 
 - The seed creates a staff record **TCL Administrator** (super admin) for
-  the first subject in `PORTAL_SUPER_ADMINS`. If that is empty, it uses the
-  first subject in `AUTH0_ALLOWED_SUBJECTS`.
-- Sign in with that Auth0 account (the same one you use for ZeroKey). The top
-  bar then shows your Auth0 name.
-- If there is no seeded admin, the first allowlisted person who signs in
-  becomes the super admin.
+  the first subject in `PORTAL_SUPER_ADMINS`, or `AUTH0_ALLOWED_SUBJECTS` if
+  that is empty. Sign in with that Auth0 account to use the portal as the
+  super admin; the top bar then shows your Auth0 name.
+- Anyone else who signs in gets `PORTAL_DEFAULT_ROLE`. For example, with
+  `PORTAL_DEFAULT_ROLE=support` a staff member signs in as **Customer
+  service** and can register complaints, send technician teams and help
+  customers, but cannot change settings, billing rules or delete records.
 
 ## Billing rules
 

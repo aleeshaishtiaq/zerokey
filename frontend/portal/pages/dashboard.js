@@ -92,7 +92,7 @@ async function render({ isCurrent }) {
       ${kpi('kpi-active', 'Active customers', 'customers', `<b>+${k.new_this_month}</b> joined this month`)}
       ${kpi('kpi-collected', 'Collected this month', 'cash', k.collection_rate === null ? 'No bills issued yet' : `<b>${k.collection_rate}%</b> of ${fmt.money(k.billed_this_month)} billed`)}
       ${kpi('kpi-outstanding', 'Outstanding dues', 'billing', `<a href="#/billing?tab=invoices&overdue=1">See overdue invoices</a>`, k.outstanding > 0 ? 'tone-warn' : '')}
-      ${kpi('kpi-tickets', 'Open tickets', 'tickets', k.sla_breached ? `<b class="bad">${k.sla_breached}</b> past their SLA` : 'All within SLA', k.sla_breached ? 'tone-bad' : '')}
+      ${kpi('kpi-tickets', 'Open complaints', 'tickets', k.sla_breached ? `<b class="bad">${k.sla_breached}</b> past their SLA` : 'All within SLA', k.sla_breached ? 'tone-bad' : '')}
       ${kpi('kpi-suspended', 'Suspended', 'pause', `${k.customers.pending || 0} waiting for installation`)}
       ${kpi('kpi-devices', 'Devices online', 'network', `${deviceTotal - (k.devices.online || 0)} of ${deviceTotal} need attention`, (k.devices.offline || 0) ? 'tone-bad' : '')}
     </div>
@@ -114,8 +114,8 @@ async function render({ isCurrent }) {
         <div class="city-split">${data.by_city.map((c) => `<span><strong>${fmt.number(c.count)}</strong>${esc(c.city)}</span>`).join('')}</div></article>
       <article class="panel"><div class="panel-heading"><div><h2>Latest payments</h2></div><a class="text-link" href="#/billing?tab=payments">All payments</a></div>
         <ul class="feed">${data.recent_payments.map((p) => `<li><a href="#/customers/${p.customer_id}"><span class="feed-main"><strong>${esc(p.customer)}</strong><small>${esc(p.receipt_no)} · ${esc(fmt.label(p.method))}</small></span><span class="feed-side"><strong>${fmt.money(p.amount)}</strong><small>${fmt.ago(p.received_at)}</small></span></a></li>`).join('') || '<li class="feed-empty">No payments yet.</li>'}</ul></article>
-      <article class="panel"><div class="panel-heading"><div><h2>Open tickets</h2></div><a class="text-link" href="#/tickets">All tickets</a></div>
-        <ul class="feed">${data.recent_tickets.map((t) => `<li><a href="#/tickets?open=${t.id}"><span class="feed-main"><strong>${esc(t.subject)}</strong><small>${esc(t.ticket_no)} · ${esc(t.customer || 'No customer')}</small></span><span class="feed-side">${badge(t.priority)}<small>${fmt.ago(t.created_at)}</small></span></a></li>`).join('') || '<li class="feed-empty">No open tickets.</li>'}</ul></article>
+      <article class="panel"><div class="panel-heading"><div><h2>Open complaints</h2></div><a class="text-link" href="#/tickets">All complaints</a></div>
+        <ul class="feed">${data.recent_tickets.map((t) => `<li><a href="#/tickets?open=${t.id}"><span class="feed-main"><strong>${esc(t.subject)}</strong><small>${esc(t.ticket_no)} · ${esc(t.customer || 'No customer')}</small></span><span class="feed-side">${badge(t.priority)}<small>${fmt.ago(t.created_at)}</small></span></a></li>`).join('') || '<li class="feed-empty">No open complaints.</li>'}</ul></article>
       <article class="panel"><div class="panel-heading"><div><h2>Network alerts</h2></div><a class="text-link" href="#/network">Open NOC</a></div>
         <ul class="feed">${data.alerts.map((a) => `<li><a href="#/network?tab=alerts"><span class="feed-main"><strong>${esc(a.message)}</strong><small>${esc(a.device || 'Network')}</small></span><span class="feed-side">${badge(a.severity)}<small>${fmt.ago(a.created_at)}</small></span></a></li>`).join('') || '<li class="feed-empty">No open alerts.</li>'}</ul></article>
     </div>`;

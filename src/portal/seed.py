@@ -77,6 +77,9 @@ ROUTERS = ["Huawei HG8145V5", "ZTE F670L", "TP-Link Archer C6", "Tenda AC10", "N
 METHODS = ["cash", "jazzcash", "easypaisa", "bank_transfer", "card"]
 TICKET_SUBJECTS = {
     "no_internet": ["Internet down since morning", "Red LOS light on router", "No connection"],
+    "technical_issue": ["Connection drops every evening", "Cannot open some websites"],
+    "repair_request": ["Fibre cable cut outside the house", "Router port broken"],
+    "team_visit": ["Please send a team to check wiring", "Team visit for new room Wi-Fi"],
     "slow_speed": ["Speed lower than package", "Slow speed at night", "Buffering on videos"],
     "billing": ["Payment not showing", "Wrong amount on bill", "Need invoice copy"],
     "hardware": ["Router restarting again and again", "Wi-Fi range is weak", "Charger damaged"],
@@ -130,10 +133,9 @@ def seed(session: Session, *, today: date | None = None, customers: int = 120,
 
     for key, value in DEFAULT_SETTINGS.items():
         session.add(Setting(key=key, value=value))
-    subject = _default_admin_subject()
-    if subject:
-        session.add(Admin(sub=subject, name="TCL Administrator", email="admin@tcl.com.pk",
-                          role="super_admin"))
+    subject = _default_admin_subject() or "seed|tcl-administrator"
+    session.add(Admin(sub=subject, name="TCL Administrator", email="admin@tcl.com.pk",
+                      role="super_admin", active=True))
 
     areas: dict[str, list[Area]] = {}
     for city, names in AREAS.items():
@@ -279,7 +281,7 @@ def seed(session: Session, *, today: date | None = None, customers: int = 120,
     active = [c for c in customer_rows if c.status in {"active", "suspended"}]
     for index in range(1, 37):
         customer = rng.choice(active)
-        category = rng.choices(list(TICKET_SUBJECTS), weights=[25, 25, 15, 15, 8, 12])[0]
+        category = rng.choices(list(TICKET_SUBJECTS), weights=[22, 10, 8, 6, 20, 12, 12, 5, 5])[0]
         priority = rng.choices(["low", "medium", "high", "urgent"], weights=[20, 45, 25, 10])[0]
         opened = now - timedelta(hours=rng.randint(1, 24 * 45))
         status = "open" if opened > now - timedelta(days=2) and rng.random() < 0.6 else \
@@ -306,7 +308,7 @@ def seed(session: Session, *, today: date | None = None, customers: int = 120,
                                       body="Checked the line from the NOC. Technician assigned.",
                                       created_at=ticket.created_at + timedelta(minutes=40)))
 
-    job_kinds = ["installation", "repair", "repair", "relocation", "survey"]
+    job_kinds = ["installation", "repair", "repair", "team_visit", "relocation", "survey"]
     for index in range(1, 29):
         kind = rng.choice(job_kinds)
         offset = rng.randint(-20, 6)
@@ -444,7 +446,8 @@ def main(argv: list[str] | None = None) -> int:
     for key, value in summary.items():
         print(f"{key.replace('_', ' ')}: {value}")
     if not _default_admin_subject():
-        print("No admin subject found. The first person who signs in becomes the super admin.")
+        print("No admin subject in .env. New staff get the role in PORTAL_DEFAULT_ROLE (viewer if empty);")
+        print("set PORTAL_SUPER_ADMINS to your Auth0 subject to sign in as the super admin.")
     return 0
 
 

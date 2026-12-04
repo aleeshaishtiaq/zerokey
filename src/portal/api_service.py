@@ -144,6 +144,12 @@ def create_ticket(body: TicketIn, db: Db, admin: CurrentAdmin):
     require(admin, "tickets")
     _exists(db, Customer, body.customer_id, "Customer")
     _exists(db, Technician, body.technician_id, "Technician")
+    if body.schedule_visit:
+        require(admin, "jobs")
+        if body.customer_id is None:
+            raise HTTPException(status_code=422, detail="Choose the customer the team should visit.")
+        if body.visit_at is None:
+            raise HTTPException(status_code=422, detail="Choose when the team should visit.")
     ticket = Ticket(
         ticket_no=next_number(db, Ticket, Ticket.ticket_no, "TCK"),
         customer_id=body.customer_id, subject=body.subject, category=body.category,
@@ -158,8 +164,23 @@ def create_ticket(body: TicketIn, db: Db, admin: CurrentAdmin):
     if body.customer_id:
         audit(db, admin.name, "ticket", "customer", body.customer_id,
               f"{ticket.ticket_no}: {ticket.subject}")
+    job_no = None
+    if body.schedule_visit:
+        visit_at = body.visit_at if body.visit_at.tzinfo else body.visit_at.replace(tzinfo=PKT)
+        job = Job(job_no=next_number(db, Job, Job.job_no, "JOB"), customer_id=body.customer_id,
+                  ticket_id=ticket.id, technician_id=body.technician_id, kind=body.visit_kind,
+                  scheduled_for=visit_at.astimezone(timezone.utc),
+                  notes=f"From complaint {ticket.ticket_no}: {ticket.subject}")
+        db.add(job)
+        db.flush()
+        job_no = job.job_no
+        if ticket.technician_id:
+            ticket.status = "in_progress"
+        db.add(TicketMessage(ticket_id=ticket.id, author=admin.name, internal=True,
+                             body=f"Visit {job.job_no} scheduled."))
+        audit(db, admin.name, "create", "job", job.id, f"{job.job_no} for {ticket.ticket_no}")
     db.commit()
-    return get_ticket(ticket.id, db, admin)
+    return {**get_ticket(ticket.id, db, admin), "job_no": job_no}
 
 
 @router.get("/tickets/{ticket_id}")

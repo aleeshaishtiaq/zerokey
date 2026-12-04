@@ -131,7 +131,16 @@ training data.
   discount/adjustment, refund, bulk send, save settings, API key and
   password fields) carry the attribute too. `#telemetry-status` is still in
   the new-ticket form. Extension and TOTP code not touched.
-- Tests: `tests/test_portal_api.py` (19 tests, SQLite).
+- Complaints: the tickets page is now "Complaints" with types for technical
+  issues, repair requests and team visits; a complaint can send a
+  technician team at once (a linked repair / team visit job). New role label
+  **Customer service** (`support`) and `PORTAL_DEFAULT_ROLE` for new staff.
+  "What you can change" removed from My profile.
+- The two study task pages (Task 0 transcription, Task 1 survey) and
+  `frontend/tasks.js` were removed from the portal on request. If a second
+  live data round needs them, restore them from git history (commit
+  `353a87a`).
+- Tests: `tests/test_portal_api.py` (20 tests, SQLite).
 - Open: put `PORTAL_SECRET_KEY` in `.env` and in Vercel, run the seed once
   against Supabase, then sign in with the seeded admin account.
 

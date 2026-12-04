@@ -123,7 +123,10 @@ def current_admin(
     admin = db.scalar(select(Admin).where(Admin.sub == subject))
     if admin is None:
         first = (db.scalar(select(func.count(Admin.id))) or 0) == 0
-        role = "super_admin" if first or subject in _super_admin_subjects() else "viewer"
+        default_role = os.getenv("PORTAL_DEFAULT_ROLE", "viewer").strip()
+        if default_role not in ROLE_ACCESS or default_role == "super_admin":
+            default_role = "viewer"
+        role = "super_admin" if first or subject in _super_admin_subjects() else default_role
         name = claims.get("name") or claims.get("nickname") or "Administrator"
         admin = Admin(sub=subject, name=str(name)[:120], email=claims.get("email"), role=role,
                       active=True)

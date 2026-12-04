@@ -1,6 +1,6 @@
 import { api } from '../api.js';
 import { registerPage, searchResultsHtml, showAdmin } from '../app.js';
-import { applyPermissions, can, enumOptions, loadLookups, options, state } from '../state.js';
+import { applyPermissions, can, enumOptions, loadLookups, options, roleLabel, state } from '../state.js';
 import {
   $, $$, ListView, badge, bindForm, closeDialog, confirmAction, detailGrid, errorMessage, esc, fmt,
   formHtml, icon, openDialog, printDocument, tabs, toast,
@@ -353,10 +353,10 @@ async function adminsTab(root) {
   root.innerHTML = `<p class="muted">Staff sign in with Auth0. The first person to sign in became the super admin; everyone else starts as a viewer until given a role here.</p>
     <table class="data-table compact"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Access</th><th>Last seen</th></tr></thead><tbody>
     ${data.items.map((a) => `<tr><td><strong>${esc(a.name)}</strong>${a.id === state.me.id ? ' <span class="muted">(you)</span>' : ''}</td><td>${esc(a.email || '—')}</td>
-      <td>${editable && a.id !== state.me.id ? `<select data-admin-role="${a.id}" aria-label="Role for ${esc(a.name)}">${data.roles.map((r) => `<option value="${r}" ${r === a.role ? 'selected' : ''}>${esc(fmt.label(r))}</option>`).join('')}</select>` : esc(fmt.label(a.role))}</td>
+      <td>${editable && a.id !== state.me.id ? `<select data-admin-role="${a.id}" aria-label="Role for ${esc(a.name)}">${data.roles.map((r) => `<option value="${r}" ${r === a.role ? 'selected' : ''}>${esc(roleLabel(r))}</option>`).join('')}</select>` : esc(roleLabel(a.role))}</td>
       <td>${editable && a.id !== state.me.id ? `<label class="check"><input type="checkbox" data-admin-active="${a.id}" ${a.active ? 'checked' : ''}><span>${a.active ? 'Allowed' : 'Blocked'}</span></label>` : badge(a.active ? 'active' : 'inactive', a.active ? 'Allowed' : 'Blocked')}</td>
       <td>${fmt.ago(a.last_seen_at)}</td></tr>`).join('')}</tbody></table>
-    <dl class="role-help"><div><dt>Super admin</dt><dd>Everything, including settings, staff roles and deleting records.</dd></div><div><dt>Billing</dt><dd>Customers, invoices, payments, refunds, packages, resellers, reports.</dd></div><div><dt>Support</dt><dd>Customers, tickets, jobs and messages.</dd></div><div><dt>NOC</dt><dd>Network devices, alerts, PPPoE resets, tickets and jobs.</dd></div><div><dt>Viewer</dt><dd>Can look at everything but change nothing.</dd></div></dl>`;
+    <dl class="role-help"><div><dt>Super admin</dt><dd>Everything, including settings, staff roles and deleting records.</dd></div><div><dt>Billing</dt><dd>Customers, invoices, payments, refunds, packages, resellers, reports.</dd></div><div><dt>Customer service</dt><dd>Customers, complaints, technician visits and messages to customers.</dd></div><div><dt>Network (NOC)</dt><dd>Network devices, alerts, PPPoE resets, complaints and jobs.</dd></div><div><dt>Viewer</dt><dd>Can look at everything but change nothing.</dd></div></dl>`;
   const save = async (id, body) => {
     try {
       await api.patch(`/admins/${id}`, body);
@@ -425,12 +425,11 @@ function renderProfile() {
   const consent = localStorage.getItem('zerokeyTelemetryConsent');
   $('#profile-body').innerHTML = `<div class="profile-layout">
     <article class="panel profile-card"><span class="avatar-xl">${esc(me.name.split(/\s+/).slice(0, 2).map((p) => p[0]).join('').toUpperCase())}</span>
-      <h2 id="profile-name">${esc(me.name)}</h2><p>${esc(fmt.label(me.role))}</p>${badge(me.active ? 'active' : 'inactive', me.active ? 'Active staff' : 'Blocked')}</article>
+      <h2 id="profile-name">${esc(me.name)}</h2><p>${esc(roleLabel(me.role))}, TCL</p>${badge(me.active ? 'active' : 'inactive', me.active ? 'Active staff' : 'Blocked')}</article>
     <article class="panel">${detailGrid([
-    ['Name', me.name], ['Email', me.email], ['Role', fmt.label(me.role)], ['Staff since', fmt.date(me.created_at)],
+    ['Name', me.name], ['Email', me.email], ['Role', roleLabel(me.role)], ['Company', 'TCL - Telecommunication Company Limited'], ['Staff since', fmt.date(me.created_at)],
     ['Last seen', fmt.dateTime(me.last_seen_at)], ['Behavioral telemetry', consent === 'granted' ? 'Allowed' : consent === 'declined' ? 'Not allowed' : 'Not chosen yet'],
-  ])}
-      <h3>What you can change</h3><ul class="perm-list">${Object.entries(me.permissions).map(([area, ok]) => `<li class="${ok ? 'yes' : 'no'}">${icon(ok ? 'check' : 'x')}${esc(fmt.label(area.replace('.', ' ')))}</li>`).join('')}</ul></article></div>`;
+  ])}</article></div>`;
 }
 
 export function bindAdmin() {

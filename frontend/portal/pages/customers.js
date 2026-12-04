@@ -81,7 +81,7 @@ const TABS = [
   { id: 'overview', label: 'Overview' },
   { id: 'billing', label: 'Billing' },
   { id: 'usage', label: 'Sessions and usage' },
-  { id: 'tickets', label: 'Tickets' },
+  { id: 'tickets', label: 'Complaints' },
   { id: 'jobs', label: 'Jobs' },
   { id: 'notes', label: 'Notes' },
   { id: 'activity', label: 'Activity' },
@@ -126,14 +126,14 @@ async function renderProfile({ param, query, isCurrent }) {
       ${actionButton('cp-pppoe', 'Reset PPPoE password', 'key', { sensitive: true, perm: 'customers.network', show: live })}
       ${actionButton('cp-disconnect', 'Disconnect session', 'unplug', { sensitive: true, perm: 'customers.network', show: Boolean(c.stats.online) })}
       ${actionButton('cp-adjust', 'Discount / adjustment', 'tag', { sensitive: true, perm: 'billing' })}
-      ${actionButton('cp-ticket', 'New ticket', 'tickets', { perm: 'tickets', show: live })}
+      ${actionButton('cp-ticket', 'New complaint', 'tickets', { perm: 'tickets', show: live })}
       ${actionButton('cp-job', 'Schedule job', 'jobs', { perm: 'jobs', show: live })}
       <span class="action-spacer"></span>
       ${actionButton('cp-terminate', 'Terminate', 'stop', { sensitive: true, tone: 'danger-ghost', show: live })}
       ${actionButton('cp-delete', 'Delete', 'trash', { sensitive: true, perm: 'delete', tone: 'danger-ghost' })}
     </div>
     <div class="stat-strip">
-      <div><span>Open tickets</span><strong>${c.stats.open_tickets}</strong></div>
+      <div><span>Open complaints</span><strong>${c.stats.open_tickets}</strong></div>
       <div><span>Unpaid invoices</span><strong>${c.stats.unpaid_invoices}</strong></div>
       <div><span>Last payment</span><strong>${c.stats.last_payment ? fmt.date(c.stats.last_payment) : 'None yet'}</strong></div>
       <div><span>Data, last 30 days</span><strong>${fmt.gb(c.stats.usage_30d_mb)}</strong></div>
@@ -256,8 +256,8 @@ async function renderTab(tab, c, reload) {
         ${sessions.items.map((s) => `<tr><td>${fmt.dateTime(s.started_at)}</td><td>${s.ended_at ? fmt.dateTime(s.ended_at) : '—'}</td><td>${esc(s.ip_address || '—')}</td><td>${esc(s.nas_name || '—')}</td><td class="num">${fmt.gb(s.download_mb)}</td><td class="num">${fmt.gb(s.upload_mb)}</td><td>${badge(s.status === 'active' ? 'online' : 'closed', s.status === 'active' ? 'Online' : 'Closed')}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No sessions recorded.</td></tr>'}</tbody></table>`;
     } else if (tab === 'tickets') {
       const tickets = await api.get(`/customers/${c.id}/tickets`, { page_size: 30 });
-      panel.innerHTML = `<table class="data-table compact"><thead><tr><th>Ticket</th><th>Subject</th><th>Priority</th><th>Status</th><th>Opened</th></tr></thead><tbody>
-        ${tickets.items.map((t) => `<tr><td><a href="#/tickets?open=${t.id}">${esc(t.ticket_no)}</a></td><td>${esc(t.subject)}</td><td>${badge(t.priority)}</td><td>${badge(t.status)}</td><td>${fmt.date(t.created_at)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No tickets for this customer.</td></tr>'}</tbody></table>`;
+      panel.innerHTML = `<table class="data-table compact"><thead><tr><th>Complaint</th><th>Subject</th><th>Priority</th><th>Status</th><th>Opened</th></tr></thead><tbody>
+        ${tickets.items.map((t) => `<tr><td><a href="#/tickets?open=${t.id}">${esc(t.ticket_no)}</a></td><td>${esc(t.subject)}</td><td>${badge(t.priority)}</td><td>${badge(t.status)}</td><td>${fmt.date(t.created_at)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No complaints from this customer.</td></tr>'}</tbody></table>`;
     } else if (tab === 'jobs') {
       const jobs = await api.get(`/customers/${c.id}/jobs`, { page_size: 30 });
       panel.innerHTML = `<table class="data-table compact"><thead><tr><th>Job</th><th>Type</th><th>Technician</th><th>Visit</th><th>Status</th></tr></thead><tbody>

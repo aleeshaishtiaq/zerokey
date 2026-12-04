@@ -36,3 +36,15 @@ export function applyPermissions(root = document) {
     element.classList.toggle('no-perm', !can(element.dataset.perm));
   });
 }
+
+const ROLE_LABELS = {
+  super_admin: 'Super admin',
+  billing: 'Billing',
+  support: 'Customer service',
+  noc: 'Network (NOC)',
+  viewer: 'Viewer',
+};
+
+export function roleLabel(role) {
+  return ROLE_LABELS[role] || role;
+}

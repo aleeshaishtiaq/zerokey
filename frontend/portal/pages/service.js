@@ -110,7 +110,7 @@ async function ticketDetails(id) {
     subtitle: `${t.ticket_no}${t.technician ? `, assigned to ${t.technician}` : ''}`,
     size: 'lg',
     body,
-    actions: `<button class="button button-ghost button-small" type="button" id="ticket-make-job" data-perm="jobs">${icon('jobs')}Schedule visit</button><span class="action-spacer"></span><button class="button button-outline button-small" data-dialog-close type="button">Close</button>${canEdit ? `<button class="button button-primary button-small" id="save-ticket-status" data-ticket-status="${t.id}" data-zerokey-sensitive>Save status</button>` : ''}`,
+    actions: `<button class="button button-ghost button-small" type="button" id="ticket-make-job" data-perm="jobs">${icon('jobs')}Send a team</button><span class="action-spacer"></span><button class="button button-outline button-small" data-dialog-close type="button">Close</button>${canEdit ? `<button class="button button-primary button-small" id="save-ticket-status" data-ticket-status="${t.id}" data-zerokey-sensitive>Save status</button>` : ''}`,
   });
   applyPermissions(root);
   $('#ticket-make-job', root)?.addEventListener('click', () => openJobForm({
@@ -148,7 +148,7 @@ async function ticketCounts() {
   const [open, progress, resolved, all] = await Promise.all(['open', 'in_progress', 'resolved', ''].map((status) => api.get('/tickets', { status, page_size: 1 })));
   const el = $('#ticket-summary');
   if (!el) return;
-  el.innerHTML = `<div><span>Open</span><strong id="ticket-open-count">${open.total}</strong></div><div><span>In progress</span><strong id="ticket-progress-count">${progress.total}</strong></div><div><span>Resolved</span><strong id="ticket-resolved-count">${resolved.total}</strong></div><div><span>All tickets</span><strong id="ticket-total-count">${all.total}</strong></div>`;
+  el.innerHTML = `<div><span>Open</span><strong id="ticket-open-count">${open.total}</strong></div><div><span>In progress</span><strong id="ticket-progress-count">${progress.total}</strong></div><div><span>Resolved</span><strong id="ticket-resolved-count">${resolved.total}</strong></div><div><span>All complaints</span><strong id="ticket-total-count">${all.total}</strong></div>`;
   setNavCount('ticket-nav-count', open.total + progress.total);
 }
 
@@ -157,17 +157,17 @@ async function renderTickets({ query }) {
   body.innerHTML = '<div class="summary-strip" id="ticket-summary"></div><div class="panel list-panel" id="ticket-list"></div>';
   ticketCounts().catch(() => {});
   ticketList = new ListView($('#ticket-list'), {
-    searchLabel: 'Search ticket number, subject, customer or account',
+    searchLabel: 'Search complaint number, subject, customer or account',
     sort: '-created_at',
-    empty: 'No tickets. When a customer calls, create one with “New ticket”.',
+    empty: 'No complaints. When a customer calls, register one with “New complaint”.',
     filters: [
       { name: 'status', label: 'Status', options: enumOptions('ticket_statuses') },
       { name: 'priority', label: 'Priority', options: enumOptions('priorities') },
-      { name: 'category', label: 'Category', options: enumOptions('ticket_categories') },
+      { name: 'category', label: 'Type', options: enumOptions('ticket_categories') },
       { name: 'technician_id', label: 'Technician', options: options(state.lookups.technicians) },
     ],
     columns: [
-      { label: 'Ticket', render: (t) => `<button type="button" class="link-button" data-ticket-view="${t.id}"><strong>${esc(t.ticket_no)}</strong></button>` },
+      { label: 'Complaint', render: (t) => `<button type="button" class="link-button" data-ticket-view="${t.id}"><strong>${esc(t.ticket_no)}</strong></button>` },
       { label: 'Subject', render: (t) => `${esc(t.subject)}<small class="sub">${esc(fmt.label(t.category))}</small>` },
       { label: 'Customer', sort: 'customer', render: (t) => (t.customer ? `<a href="#/customers/${t.customer_id}">${esc(t.customer)}</a>` : '<span class="muted">Network-wide</span>') },
       { label: 'Priority', sort: 'priority', render: (t) => badge(t.priority) },
@@ -175,7 +175,7 @@ async function renderTickets({ query }) {
       { label: 'Technician', render: (t) => esc(t.technician || '—') },
       { label: 'SLA', sort: 'sla_due_at', render: (t) => (t.status === 'resolved' || t.status === 'closed' ? '<span class="muted">Done</span>' : `<span class="${t.sla_breached ? 'due' : ''}">${t.sla_breached ? 'Passed ' : 'Due '}${fmt.ago(t.sla_due_at)}</span>`) },
       { label: 'Opened', sort: 'created_at', className: 'nowrap', render: (t) => fmt.dateTime(t.created_at) },
-      { label: '', render: (t) => `<button class="row-action" type="button" data-ticket-view="${t.id}" title="Open ticket" aria-label="Open ${esc(t.ticket_no)}">${icon('eye')}</button>` },
+      { label: '', render: (t) => `<button class="row-action" type="button" data-ticket-view="${t.id}" title="Open complaint" aria-label="Open ${esc(t.ticket_no)}">${icon('eye')}</button>` },
     ],
     load: (p) => api.get('/tickets', p),
     rowClass: (t) => (t.sla_breached ? 'row-overdue' : ''),
@@ -216,7 +216,7 @@ async function jobDetails(id) {
     body: `<div class="ticket-meta">${badge(j.status)}<span class="muted">${fmt.dateTime(j.scheduled_for)}</span></div>
       ${detailGrid([
     ['Customer', j.customer ? `<a href="#/customers/${j.customer_id}">${esc(j.customer)}</a> <small>${esc(j.customer_mobile || '')}</small>` : '—', true],
-    ['Address', j.address], ['Linked ticket', j.ticket_id ? `<a href="#/tickets?open=${j.ticket_id}">Open ticket</a>` : '—', true], ['Completed', j.completed_at ? fmt.dateTime(j.completed_at) : '—'],
+    ['Address', j.address], ['Complaint', j.ticket_id ? `<a href="#/tickets?open=${j.ticket_id}">Open complaint</a>` : '—', true], ['Completed', j.completed_at ? fmt.dateTime(j.completed_at) : '—'],
   ])}
       ${canEdit ? formHtml('job-update-form', statusFields) : ''}
       <h3 class="thread-title">Materials used</h3>

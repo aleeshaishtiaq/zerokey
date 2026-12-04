@@ -5,7 +5,6 @@ import {
   initializePortalAuth,
   signOutPortal,
 } from './auth.js';
-import { initializeTaskPages } from './tasks.js';
 import { startPortal } from './portal/app.js';
 import { bindAdmin } from './portal/pages/admin.js';
 import { bindBilling } from './portal/pages/billing.js';
@@ -81,4 +80,3 @@ void initializePortalAuth(
   },
 );
 
-initializeTaskPages();

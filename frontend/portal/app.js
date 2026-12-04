@@ -1,6 +1,6 @@
 import { getPortalUser, signOutPortal } from '../auth.js';
 import { api, onUnauthorized } from './api.js';
-import { applyPermissions, loadLookups, state } from './state.js';
+import { applyPermissions, loadLookups, roleLabel, state } from './state.js';
 import { $, $$, closeDialog, esc, fmt, icon, openDialog, setCustomerSearch, toast } from './ui.js';
 
 const pages = {};
@@ -8,11 +8,10 @@ const NAV = [
   { group: 'Overview', items: [['dashboard', 'Dashboard', 'dashboard']] },
   { group: 'Subscribers', items: [['customers', 'Customers', 'customers', 'customer-nav-count'], ['packages', 'Packages', 'packages']] },
   { group: 'Money', items: [['billing', 'Billing', 'billing'], ['resellers', 'Resellers', 'resellers']] },
-  { group: 'Service', items: [['tickets', 'Support tickets', 'tickets', 'ticket-nav-count'], ['jobs', 'Technician jobs', 'jobs']] },
+  { group: 'Service', items: [['tickets', 'Complaints', 'tickets', 'ticket-nav-count'], ['jobs', 'Technician jobs', 'jobs']] },
   { group: 'Network', items: [['network', 'Network (NOC)', 'network', 'alert-nav-count']] },
   { group: 'Outreach', items: [['notifications', 'Notifications', 'notifications'], ['reports', 'Reports', 'reports']] },
-  { group: 'Admin', items: [['settings', 'Settings', 'settings']] },
-  { group: 'Study tasks', items: [['task0', 'Task 0, transcription', 'task'], ['task1', 'Task 1, survey', 'task']] },
+  { group: 'Admin', items: [['settings', 'Settings', 'settings']], perm: 'settings' },
 ];
 const ALIASES = { overview: 'dashboard', customer: 'customers' };
 
@@ -28,7 +27,7 @@ export function go(path) {
 
 function buildNav() {
   $('#side-nav').innerHTML = NAV.map((group) => `
-    <div class="nav-group"><p class="nav-group-label">${esc(group.group)}</p>
+    <div class="nav-group"${group.perm ? ` data-perm="${group.perm}"` : ''}><p class="nav-group-label">${esc(group.group)}</p>
     ${group.items.map(([name, label, iconName, countId]) => `<a class="nav-link" href="#/${name}" data-section="${name}">${icon(iconName)}<span>${esc(label)}</span>${countId ? `<span class="nav-count is-hidden" id="${countId}"></span>` : ''}</a>`).join('')}
     </div>`).join('');
 }
@@ -44,9 +43,8 @@ let currentRender = 0;
 export async function route() {
   if (!state.me) return;
   const { name, param, query } = parseHash();
-  const isTask = name === 'task0' || name === 'task1';
   const page = pages[name === 'customers' && param ? 'customer' : name];
-  const sectionId = isTask ? `section-${name}` : page?.section;
+  const sectionId = page?.section;
   const section = sectionId && document.getElementById(sectionId);
   if (!section) {
     go('dashboard');
@@ -96,7 +94,7 @@ const SEARCH_GROUPS = [
   ['customers', 'Customers', (item) => `customers/${item.id}`],
   ['invoices', 'Invoices', (item) => `billing?invoice=${item.id}`],
   ['payments', 'Payments', (item) => `billing?payment=${item.id}`],
-  ['tickets', 'Tickets', (item) => `tickets?open=${item.id}`],
+  ['tickets', 'Complaints', (item) => `tickets?open=${item.id}`],
   ['jobs', 'Jobs', (item) => `jobs?open=${item.id}`],
   ['devices', 'Devices', () => 'network'],
   ['resellers', 'Resellers', () => 'resellers'],
@@ -264,7 +262,7 @@ function initials(name) {
 export function showAdmin() {
   const me = state.me;
   $('#topbar-employee-name').textContent = me.name;
-  $('#topbar-role').textContent = fmt.label(me.role);
+  $('#topbar-role').textContent = roleLabel(me.role);
   $('#topbar-avatar').textContent = initials(me.name);
 }
 

@@ -203,25 +203,56 @@ export async function openRefundForm(paymentId, onSaved) {
 
 export function openTicketForm({ customer = null, onSaved } = {}) {
   const fields = [
-    ...(customer ? [] : [{ name: 'customer_id', label: 'Customer', type: 'customer', full: true, autofocus: true, hint: 'Leave empty for a network-wide issue' }]),
-    { name: 'subject', label: 'Subject', required: true, minLength: 3, maxLength: 160, full: true, autofocus: Boolean(customer), placeholder: 'For example: No internet since morning' },
-    { name: 'category', label: 'Category', type: 'select', required: true, options: enumOptions('ticket_categories') },
+    ...(customer ? [] : [{ name: 'customer_id', label: 'Customer', type: 'customer', full: true, autofocus: true, hint: 'Leave empty for an area-wide problem' }]),
+    { name: 'subject', label: 'What is the complaint?', required: true, minLength: 3, maxLength: 160, full: true, autofocus: Boolean(customer), placeholder: 'For example: No internet since morning' },
+    { name: 'category', label: 'Type of complaint', type: 'select', required: true, options: enumOptions('ticket_categories') },
     { name: 'priority', label: 'Priority', type: 'select', required: true, placeholder: false, value: 'medium', options: enumOptions('priorities'), hint: 'Urgent 4 h, high 8 h, medium 24 h, low 72 h' },
-    { name: 'technician_id', label: 'Assign technician', type: 'select', numeric: true, options: options(state.lookups.technicians), placeholder: 'Not yet' },
-    { name: 'message', label: 'What the customer reported', type: 'textarea', maxLength: 4000, full: true, rows: 4 },
+    { name: 'message', label: 'What the customer told us', type: 'textarea', maxLength: 4000, full: true, rows: 3 },
+    { name: 'schedule_visit', label: 'Send a technician team to the customer', type: 'checkbox', full: true, hint: 'Creates a repair or team visit job linked to this complaint' },
+    { name: 'visit_kind', label: 'Visit type', type: 'select', placeholder: false, value: 'repair', options: [
+      { value: 'repair', label: 'Repair' }, { value: 'team_visit', label: 'Team visit (check and advise)' },
+      { value: 'relocation', label: 'Relocation' }, { value: 'survey', label: 'Site survey' },
+    ] },
+    { name: 'visit_at', label: 'Visit time (Pakistan time)', type: 'datetime', value: localDateTime() },
+    { name: 'technician_id', label: 'Technician', type: 'select', numeric: true, options: options(state.lookups.technicians, (t) => `${t.name} (${t.status.replace('_', ' ')})`), placeholder: 'Assign later' },
   ];
   const body = `${formHtml('ticket-create-form', fields)}
     <div class="telemetry-note"><small class="ticket-telemetry-note" id="ticket-telemetry-note">The ZeroKey extension only reads keyboard and mouse timing summaries on this page, never the text you type.</small><span class="ticket-telemetry-status" id="telemetry-status" role="status" aria-live="polite">Waiting for the ZeroKey extension to load.</span></div>`;
   const root = openDialog({
-    title: 'New support ticket',
+    title: 'New complaint',
     subtitle: customer ? customerLabel(customer) : 'Fields marked * are required',
     body,
-    actions: `<button class="button button-outline button-small" data-dialog-close type="button">Cancel</button><button class="button button-primary button-small" type="submit" form="ticket-create-form" data-zerokey-sensitive>Create ticket</button>`,
+    actions: `<button class="button button-outline button-small" data-dialog-close type="button">Cancel</button><button class="button button-primary button-small" type="submit" form="ticket-create-form" data-zerokey-sensitive>Register complaint</button>`,
   });
-  bindForm($('#ticket-create-form', root), fields, async (data) => {
-    const ticket = await api.post('/tickets', { ...data, customer_id: customer ? customer.id : data.customer_id });
+  const form = $('#ticket-create-form', root);
+  const visitFields = ['visit_kind', 'visit_at'];
+  const syncVisit = () => {
+    const on = form.elements.namedItem('schedule_visit').checked;
+    visitFields.forEach((name) => { form.querySelector(`#f-${name}`).closest('.field').hidden = !on; });
+    const category = form.elements.namedItem('category').value;
+    if (on && category === 'team_visit') form.elements.namedItem('visit_kind').value = 'team_visit';
+  };
+  form.addEventListener('change', (event) => {
+    if (event.target.name === 'category' && ['repair_request', 'team_visit'].includes(event.target.value)) {
+      form.elements.namedItem('schedule_visit').checked = true;
+    }
+    syncVisit();
+  });
+  syncVisit();
+  bindForm(form, fields, async (data) => {
+    const customerId = customer ? customer.id : data.customer_id;
+    const payload = { ...data, customer_id: customerId };
+    if (data.schedule_visit) {
+      if (!customerId) throw new Error('Choose the customer the team should visit.');
+      if (!data.visit_at) throw new Error('Choose when the team should visit.');
+      payload.visit_at = `${data.visit_at}:00+05:00`;
+    } else {
+      delete payload.visit_kind;
+      delete payload.visit_at;
+    }
+    const ticket = await api.post('/tickets', payload);
     closeDialog();
-    toast(`Ticket ${ticket.ticket_no} created.`);
+    toast(ticket.job_no ? `Complaint ${ticket.ticket_no} registered and visit ${ticket.job_no} scheduled.` : `Complaint ${ticket.ticket_no} registered.`);
     onSaved?.(ticket);
   });
 }

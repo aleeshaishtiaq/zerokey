@@ -85,12 +85,12 @@
       </header>
       <div class="content-area" id="main-content" tabindex="-1">
         <section class="view-section" id="section-overview" data-title="Dashboard">
-          <div class="hero"><div class="hero-inner" id="dashboard-hero"></div><div class="hero-actions"><button class="button button-ghost" id="run-billing" type="button" data-perm="billing">Run billing</button><button class="button button-outline" id="overview-export" data-zerokey-sensitive><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M5 17v4h14v-4"/></svg>Export customer data</button></div></div>
+          <div class="hero"><div class="hero-inner" id="dashboard-hero"></div><div class="hero-actions"><button class="button button-ghost" id="run-billing" type="button" data-perm="billing">Run billing</button><button class="button button-outline" id="overview-export" data-zerokey-sensitive data-perm="reports"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M5 17v4h14v-4"/></svg>Export customer data</button></div></div>
           <div class="view-body" id="dashboard-body"></div>
         </section>
 
         <section class="view-section" id="section-customers" data-title="Customers">
-          <div class="page-heading"><div><h1>Customers</h1><p>Every subscriber, with live status, package and balance.</p></div><div class="heading-actions"><button class="button button-ghost" id="customer-new" type="button" data-perm="customers"><span class="button-plus">+</span> New customer</button><button class="button button-primary" id="customer-export" data-zerokey-sensitive><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M5 17v4h14v-4"/></svg>Export CSV</button></div></div>
+          <div class="page-heading"><div><h1>Customers</h1><p>Every subscriber, with live status, package and balance.</p></div><div class="heading-actions"><button class="button button-ghost" id="customer-new" type="button" data-perm="customers"><span class="button-plus">+</span> New customer</button><button class="button button-primary" id="customer-export" data-zerokey-sensitive data-perm="reports"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M5 17v4h14v-4"/></svg>Export CSV</button></div></div>
           <div class="panel list-panel" id="customers-body"></div>
         </section>
 
@@ -108,8 +108,8 @@
           <div class="view-body" id="billing-body"></div>
         </section>
 
-        <section class="view-section" id="section-tickets" data-title="Support tickets">
-          <div class="page-heading"><div><h1>Support tickets</h1><p>Complaints and requests, with SLA timers and assignments.</p></div><div class="heading-actions"><button class="button button-primary" id="create-ticket" type="button" data-perm="tickets"><span class="button-plus">+</span> New ticket</button></div></div>
+        <section class="view-section" id="section-tickets" data-title="Complaints">
+          <div class="page-heading"><div><h1>Complaints</h1><p>Customer complaints, technical issues, repair requests and team visits, with SLA timers.</p></div><div class="heading-actions"><button class="button button-primary" id="create-ticket" type="button" data-perm="tickets"><span class="button-plus">+</span> New complaint</button></div></div>
           <div class="view-body" id="tickets-body"></div>
         </section>
 
@@ -153,51 +153,6 @@
           <div class="view-body" id="profile-body"></div>
         </section>
 
-        <section class="view-section" id="section-task0" data-title="Task 0 · Transcription">
-          <div class="page-heading"><div><span class="eyebrow">BEHAVIORAL STUDY · TASK 0</span><h1>Transcription</h1><p>Read the Session 0 script and type it in the response area.</p></div></div>
-          <div class="task-layout">
-            <article class="panel task-document"><div class="panel-heading"><div><h2>Session 0 script</h2><p>Select the Session 0 PDF to read it while you type.</p></div></div><label class="task-file-picker">Open Session 0 PDF<input id="task0-pdf-input" type="file" accept="application/pdf,.pdf"></label><p class="task-document-status" id="task0-pdf-status" role="status">No PDF selected. Choose the Session 0 script from your computer.</p><iframe class="task-pdf-viewer is-hidden" id="task0-pdf-viewer" title="Session 0 transcription script"></iframe></article>
-            <article class="panel task-response"><div class="panel-heading"><div><h2>Your transcription</h2><p>Type the speech in the response area. Your response is not submitted or saved.</p></div></div><form class="task-submit-form"><label for="task0-response">Transcription text</label><textarea id="task0-response" rows="18" autocomplete="off" spellcheck="false" placeholder="Begin typing the speech here…"></textarea><p class="task-private-note">Typed text and the selected PDF stay on this page. With telemetry consent, only aggregated keyboard and mouse features are sent to the backend.</p></form></article>
-          </div>
-        </section>
-
-        <section class="view-section" id="section-task1" data-title="Task 1 · Survey">
-          <div class="page-heading"><div><span class="eyebrow">BEHAVIORAL STUDY · TASK 1</span><h1>Survey and mouse practice</h1><p>View the Session 1 survey, type free-text answers, and move the pointer in the practice area.</p></div></div>
-          <div class="task-layout task-layout-survey">
-            <article class="panel task-document">
-              <div class="panel-heading"><div><h2>Session One questions</h2><p>Read each prompt and describe your own experience.</p></div></div>
-              <div class="survey-question-list">
-                <section class="survey-question" aria-labelledby="survey-question-1">
-                  <h3 id="survey-question-1">1. University experience</h3>
-                  <p>Describe why you chose to study/work at UB. Are you satisfied with your decision to come to UB? In your experience, what do you think is the most important quality in a university? Would you recommend UB to high school graduates/employees, and why?</p>
-                </section>
-                <section class="survey-question" aria-labelledby="survey-question-2">
-                  <h3 id="survey-question-2">2. Spare-time activities</h3>
-                  <p>What activities do you like to do in your spare time? Do you like art, music, or theatre? Describe the type of outdoor activities you like to do. What activities do you like to do in your current city, Buffalo, NY? Do you think there is a good balance of indoor and outdoor activities in your current city, Buffalo, NY? If you could change anything about your current city to increase social activities, what would you do?</p>
-                </section>
-                <section class="survey-question" aria-labelledby="survey-question-3">
-                  <h3 id="survey-question-3">3. Describe the picture</h3>
-                  <p>Describe what you see in this picture. What does the scene look like? What are the people doing?</p>
-                  <img class="survey-scene" src="/assets/session1-survey-scene.png" alt="Illustration of people participating in water and waterfront activities">
-                </section>
-              </div>
-            </article>
-            <article class="panel task-response">
-              <div class="panel-heading"><div><h2>Survey practice</h2><p>Type answers to practice. Your response text is not submitted or saved.</p></div></div>
-              <form class="task-submit-form">
-                <label for="task1-response-1">Answer to question 1</label>
-                <textarea id="task1-response-1" rows="5" autocomplete="off" placeholder="Type your answer here…"></textarea>
-                <label for="task1-response-2">Answer to question 2</label>
-                <textarea id="task1-response-2" rows="5" autocomplete="off" placeholder="Type your answer here…"></textarea>
-                <label for="task1-response-3">Answer to question 3</label>
-                <textarea id="task1-response-3" rows="5" autocomplete="off" placeholder="Describe the scene here…"></textarea>
-                <label for="survey-mouse-practice">Mouse movement practice</label>
-                <canvas id="survey-mouse-practice" width="640" height="220" aria-label="Move and click the pointer in this practice area"></canvas>
-                <p class="task-private-note">Typed answers and drawings are not submitted or uploaded. With telemetry consent, only aggregated keyboard and mouse features are sent to the backend.</p>
-              </form>
-            </article>
-          </div>
-        </section>
         <footer class="page-footer"><span>Design and Developed By <strong>Digitalization Team</strong></span><span>TCL Portal, Telecommunication Company Limited</span></footer>
       </div>
     </main>

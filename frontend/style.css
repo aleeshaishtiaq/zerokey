@@ -573,10 +573,6 @@ th[aria-sort=descending] .sort-mark::after { content: '↓'; opacity: 1; color: 
 .profile-card { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; padding: 28px 20px; }
 .profile-card h2 { font-size: 20px; font-weight: 800; }
 .profile-card p { color: var(--ink-3); font-weight: 600; }
-.perm-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 6px; }
-.perm-list li { display: flex; align-items: center; gap: 8px; font-weight: 650; }
-.perm-list .yes svg { color: var(--ok); }
-.perm-list .no { color: var(--ink-3); }
 
 /* Toasts ---------------------------------------------------------------------------- */
 .toast-region { position: fixed; right: 20px; bottom: 20px; z-index: 100; display: grid; gap: 10px; width: min(400px, calc(100vw - 32px)); }
@@ -591,29 +587,6 @@ th[aria-sort=descending] .sort-mark::after { content: '↓'; opacity: 1; color: 
 .toast-close:hover { background: rgba(255, 255, 255, .12); color: #fff; }
 .toast-close svg { width: 14px; height: 14px; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(12px) scale(.97); } }
-
-/* Study tasks (kept as before, in the new palette) ------------------------------------ */
-.task-layout { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr); gap: 16px; align-items: start; }
-.task-layout .panel { padding: 18px 0; }
-.task-layout .panel-heading { padding: 0 18px; }
-.task-file-picker { display: inline-flex; align-items: center; margin: 4px 18px 5px; padding: 9px 13px; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--ink-2); font-weight: 700; cursor: pointer; }
-.task-file-picker:hover { border-color: var(--brand); }
-.task-file-picker input { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; clip-path: inset(50%); }
-.task-file-picker:focus-within { outline: 3px solid rgba(14, 159, 126, .4); outline-offset: 2px; }
-.task-document-status { margin: 8px 18px 12px; color: var(--ink-3); font-size: 13px; line-height: 1.5; }
-.task-pdf-viewer { display: block; width: calc(100% - 32px); height: min(68vh, 720px); margin: 0 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
-.task-response > form > label, .task-response > label { display: block; margin: 15px 18px 7px; color: var(--ink-2); font-size: 13px; font-weight: 700; }
-.task-response textarea { display: block; width: calc(100% - 36px); margin: 0 18px; min-height: 180px; padding: 11px; border: 1px solid var(--line); border-radius: 10px; color: var(--ink); background: #fff; font: 500 14px/1.6 var(--font); resize: vertical; }
-.task-response textarea:focus { border-color: var(--brand); outline: 3px solid rgba(14, 159, 126, .12); }
-.task-private-note { margin: 12px 18px 0; color: var(--ink-3); font-size: 12.5px; line-height: 1.5; }
-.task-layout-survey .task-response textarea { min-height: 150px; }
-#survey-mouse-practice { display: block; width: calc(100% - 36px); height: auto; aspect-ratio: 640 / 220; margin: 0 18px; border: 1px dashed #9fbab2; border-radius: 10px; background-color: #f8fbfa; background-image: radial-gradient(#d3e3de 1px, transparent 1px); background-size: 16px 16px; touch-action: none; cursor: crosshair; }
-.survey-question-list { padding: 0 18px 18px; }
-.survey-question { padding: 12px 0; border-bottom: 1px solid var(--line-2); }
-.survey-question:last-child { border-bottom: 0; }
-.survey-question h3 { margin: 0 0 7px; font-size: 14px; }
-.survey-question p { margin: 0; color: var(--ink-2); line-height: 1.65; }
-.survey-scene { display: block; width: 100%; max-width: 340px; height: auto; margin: 12px auto 0; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
 
 /* Print: invoices, receipts and report PDFs ------------------------------------------------ */
 #print-root { display: none; }
@@ -672,7 +645,7 @@ th[aria-sort=descending] .sort-mark::after { content: '↓'; opacity: 1; color: 
   .content-area { padding: 6px 16px 24px; }
   .global-search { width: clamp(160px, 34vw, 300px); }
   .profile-trigger-copy, .chevron { display: none; }
-  .task-layout, .split, .send-layout, .report-layout, .profile-layout { grid-template-columns: 1fr; }
+  .split, .send-layout, .report-layout, .profile-layout { grid-template-columns: 1fr; }
   .ticket-controls { grid-template-columns: 1fr; }
 }
 @media (max-width: 720px) {
