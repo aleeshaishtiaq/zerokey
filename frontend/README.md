@@ -40,8 +40,8 @@ read from the database through the API. Nothing on screen is hard-coded.
 Roles: super admin (everything), billing, **customer service** (customers,
 complaints, technician visits and messages), network (NOC) and viewer (read
 only). Subjects listed in `PORTAL_SUPER_ADMINS` are always super admins. New
-staff get the role in `PORTAL_DEFAULT_ROLE` on their first sign-in (viewer
-when it is empty); a super admin can change it in Settings > Staff access.
+staff get the role in `PORTAL_DEFAULT_ROLE` on their first sign-in (customer
+service when it is empty); a super admin can change it in Settings > Staff access.
 Settings is only shown to super admins, and export buttons only to roles that
 may export. On a database with no staff yet, the first person to sign in
 becomes the super admin.
@@ -104,8 +104,11 @@ becomes the super admin.
    .\.venv\Scripts\python.exe -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
    ```
 
-   Put the same `PORTAL_SECRET_KEY` in the Vercel API project's Environment
-   Variables. Never commit it.
+   `PORTAL_SECRET_KEY` is optional. Without it the API derives a stable key
+   from `DATABASE_URL`, so the deployed API needs no new Vercel setting. If
+   you do set it, put the same value in the Vercel API project and never
+   commit it. (With the derived key, changing the database password makes
+   the stored secrets unreadable; save them again in Settings.)
 
 3. Front end: `frontend/.env` already has `VITE_AUTH0_*` and
    `VITE_API_URL`. Install once with `npm install` inside `frontend/`.

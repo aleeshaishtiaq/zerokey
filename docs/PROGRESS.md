@@ -118,6 +118,11 @@ training data.
 - `GET /api/portal/me` now says how the member signs in (`sign_in`); new
   `POST /api/portal/me/password-change` (audit only). Test added; portal
   tests 22 passed.
+- Deploy without new Vercel settings: `PORTAL_SECRET_KEY` now falls back to
+  a key derived from `DATABASE_URL`, and `PORTAL_DEFAULT_ROLE` defaults to
+  customer service. The portal goes to the same Vercel link
+  (zerokey-2fvk) when this branch is merged into `develop`; extension,
+  telemetry, risk engine and dashboard are unchanged. Full suite 173 passed.
 
 ### 2026-12-04 — Aleesha
 - **TCL Portal** (`frontend/`) is now a complete, fully dynamic back office

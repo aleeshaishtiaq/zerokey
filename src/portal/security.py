@@ -11,6 +11,8 @@ CSRF: the portal sends the Auth0 token in the ``Authorization`` header and
 uses no cookies, so a forged cross-site request carries no credentials.
 """
 
+import base64
+import hashlib
 import os
 import secrets
 import string
@@ -66,10 +68,16 @@ def generate_password(length: int = 12) -> str:
 def _fernet() -> Fernet:
     key = os.getenv("PORTAL_SECRET_KEY", "").strip()
     if not key:
-        raise HTTPException(
-            status_code=503,
-            detail="PORTAL_SECRET_KEY is not set on the server, so secrets cannot be stored.",
-        )
+        # No extra setting needed on the server: derive a stable key from the
+        # (secret) DATABASE_URL. Set PORTAL_SECRET_KEY to use a key of your own.
+        source = os.getenv("DATABASE_URL", "").strip()
+        if not source:
+            raise HTTPException(
+                status_code=503,
+                detail="PORTAL_SECRET_KEY is not set on the server, so secrets cannot be stored.",
+            )
+        digest = hashlib.sha256(b"tcl-portal-secrets:" + source.encode("utf-8")).digest()
+        key = base64.urlsafe_b64encode(digest).decode("ascii")
     try:
         return Fernet(key.encode("ascii"))
     except (ValueError, TypeError) as error:
@@ -123,7 +131,7 @@ def current_admin(
     admin = db.scalar(select(Admin).where(Admin.sub == subject))
     if admin is None:
         first = (db.scalar(select(func.count(Admin.id))) or 0) == 0
-        default_role = os.getenv("PORTAL_DEFAULT_ROLE", "viewer").strip()
+        default_role = os.getenv("PORTAL_DEFAULT_ROLE", "support").strip() or "support"
         if default_role not in ROLE_ACCESS or default_role == "super_admin":
             default_role = "viewer"
         role = "super_admin" if first or subject in _super_admin_subjects() else default_role

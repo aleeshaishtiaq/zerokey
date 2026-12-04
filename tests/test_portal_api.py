@@ -81,7 +81,8 @@ def test_routes_need_a_signed_in_admin(tmp_path, monkeypatch):
     assert response.status_code in {401, 503}
 
 
-def test_first_admin_is_super_admin_and_others_are_viewers(client):
+def test_first_admin_is_super_admin_and_others_are_viewers(client, monkeypatch):
+    monkeypatch.setenv("PORTAL_DEFAULT_ROLE", "viewer")
     me = client.get("/api/portal/me").json()
     assert me["role"] == "super_admin"
     assert "sub" not in me
@@ -387,3 +388,14 @@ def test_password_change_request_is_audited(client):
     log = client.get("/api/portal/audit").json()
     items = log["items"] if isinstance(log, dict) else log
     assert any(row["action"] == "password_change" for row in items)
+
+
+def test_secret_key_falls_back_to_the_database_url(monkeypatch):
+    from src.portal import security
+    monkeypatch.delenv("PORTAL_SECRET_KEY", raising=False)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:pw@host/db")
+    token = security.encrypt_secret("router-pass")
+    assert security.decrypt_secret(token) == "router-pass"
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    with pytest.raises(security.HTTPException):
+        security.encrypt_secret("x")
