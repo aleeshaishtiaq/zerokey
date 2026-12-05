@@ -4,6 +4,7 @@ import {
   enablePortalTelemetry,
   initializePortalAuth,
   signOutPortal,
+  unlockPortalAccount,
 } from './auth.js';
 import { startPortal } from './portal/app.js';
 import { bindAdmin } from './portal/pages/admin.js';
@@ -65,6 +66,50 @@ bindService();
 bindNetwork();
 bindAdmin();
 
+// The extension keeps the ZeroKey session in this key; a new one starts after an unlock.
+const ZEROKEY_SESSION_KEY = 'zerokey_portal_session';
+
+function showUnlockForm() {
+  $('#login-form').classList.add('is-hidden');
+  $('#unlock-form').classList.remove('is-hidden');
+  $('#login-heading').textContent = 'Verify it\'s you';
+  $('#unlock-code').focus();
+}
+
+$('#unlock-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const code = $('#unlock-code').value.trim();
+  const error = $('#unlock-error');
+  if (!/^[0-9]{6}$/.test(code)) {
+    error.textContent = 'Enter the 6-digit code.';
+    return;
+  }
+  error.textContent = '';
+  const button = event.submitter ?? $('#unlock-form button[type=submit]');
+  button.disabled = true;
+  unlockPortalAccount(code).then(
+    (result) => {
+      if (result.unlocked || result.locked === false) {
+        sessionStorage.removeItem(ZEROKEY_SESSION_KEY);
+        window.location.reload();
+        return;
+      }
+      error.textContent = result.last_try
+        ? 'Wrong code. Last try: another wrong code blocks unlocking for an hour.'
+        : 'Wrong code.';
+      $('#unlock-code').value = '';
+    },
+    (unlockError) => {
+      error.textContent = unlockError instanceof Error ? unlockError.message : 'Could not unlock.';
+    },
+  ).finally(() => {
+    button.disabled = false;
+  });
+});
+$('#unlock-sign-out').addEventListener('click', () => {
+  void signOutPortal();
+});
+
 void initializePortalAuth(
   () => {
     $('#login-screen').classList.add('is-hidden');
@@ -80,5 +125,6 @@ void initializePortalAuth(
   (message) => {
     $('#auth-status').textContent = message;
   },
+  showUnlockForm,
 );
 

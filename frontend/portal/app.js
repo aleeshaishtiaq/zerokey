@@ -1,6 +1,6 @@
 import { getPortalUser, signOutPortal } from '../auth.js';
 import { api, clearReadCache, onUnauthorized, prefetch } from './api.js';
-import { applyPermissions, loadLookups, roleLabel, state } from './state.js';
+import { applyPermissions, loadLookups, state } from './state.js';
 import { openConnectionRequestForm, openJobForm, openTicketForm } from './forms.js';
 import { $, $$, closeDialog, esc, fmt, icon, openDialog, setCustomerSearch, toast } from './ui.js';
 
@@ -304,7 +304,7 @@ function initials(name) {
 export function showAdmin() {
   const me = state.me;
   $('#topbar-employee-name').textContent = me.name;
-  $('#topbar-role').textContent = roleLabel(me.role);
+  $('#topbar-role').textContent = 'TCL';
   $('#topbar-avatar').textContent = initials(me.name);
 }
 

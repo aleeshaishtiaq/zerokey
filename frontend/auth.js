@@ -31,7 +31,7 @@ function sharePortalAccessToken(tokenResult) {
   );
 }
 
-export async function initializePortalAuth(onAuthorized, setStatus) {
+export async function initializePortalAuth(onAuthorized, setStatus, onLocked = () => {}) {
   if (!domain || !clientId || !audience || !apiBaseUrl) {
     setStatus('Staging authentication is not configured. Access is denied.');
     return;
@@ -84,6 +84,13 @@ export async function initializePortalAuth(onAuthorized, setStatus) {
       headers: { Authorization: `Bearer ${tokenResult.access_token}` },
       signal: AbortSignal.timeout(10_000),
     });
+    if (accessCheck.status === 423) {
+      // ZeroKey locked this account after a CRITICAL session: a fresh sign-in
+      // is not enough, the member must enter the authenticator code.
+      setStatus('This account is locked by ZeroKey after a failed identity check.');
+      onLocked();
+      return;
+    }
     if (!accessCheck.ok) {
       let detail = '';
       try {
@@ -203,6 +210,31 @@ export async function requestPasswordChange() {
     throw new Error(message);
   }
   return email;
+}
+
+/* Unlock an account that ZeroKey locked, with the authenticator code (TOTP).
+   Resolves to the API answer: {locked, unlocked, code_accepted?, last_try?}. */
+export async function unlockPortalAccount(code) {
+  if (!auth0Client && auth0ClientPromise) {
+    auth0Client = await auth0ClientPromise;
+  }
+  if (!auth0Client) {
+    throw new Error('Sign in to the portal first.');
+  }
+  const token = await auth0Client.getTokenSilently();
+  const response = await fetch(`${apiBaseUrl}/api/risk/unlock`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(typeof body?.detail === 'string'
+      ? body.detail
+      : `The unlock check answered with an error (${response.status}).`);
+  }
+  return body;
 }
 
 export const portalApiBaseUrl = apiBaseUrl;

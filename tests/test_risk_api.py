@@ -7,7 +7,7 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from src.api import routes
+from src.api import auth, routes
 from src.api.routes import SessionReference, StepUpCode, TelemetryPayload
 from src.data.risk_store import DatabaseRiskStore
 from src.risk import totp
@@ -127,3 +127,81 @@ def test_failed_step_up_and_honeypot_are_critical(database):
     send(other, 60, 5, datetime.now(timezone.utc))
     assert routes.risk_honeypot(SessionReference(session_id=other), user_id=USER)["risk_state"] \
         == "CRITICAL"
+
+
+class FakeJwks:
+    def get_signing_key_from_jwt(self, _token):
+        return type("Key", (), {"key": "k"})()
+
+
+def signed_in_as(monkeypatch, subject):
+    monkeypatch.setenv("AUTH0_DOMAIN", "example.auth0.com")
+    monkeypatch.setenv("AUTH0_AUDIENCE", "https://api.example.test")
+    monkeypatch.setenv("AUTH0_ALLOWED_SUBJECTS", subject)
+    monkeypatch.setattr(auth, "_jwks_client", lambda _domain: FakeJwks())
+    monkeypatch.setattr(auth.jwt, "decode", lambda *_a, **_k: {"sub": subject, "iat": 0})
+    from fastapi.security import HTTPAuthorizationCredentials
+    return HTTPAuthorizationCredentials(scheme="Bearer", credentials="token")
+
+
+def test_a_locked_account_is_refused_everywhere_until_unlocked(database, monkeypatch):
+    from src.data.risk_store import clear_lock_cache
+
+    clear_lock_cache()
+    token = signed_in_as(monkeypatch, USER)
+    assert auth.require_authorized_user(token) == USER
+    assert routes.risk_lock_status(user_id=USER) == {"locked": False}
+
+    session_id = uuid4()
+    send(session_id, 300, 6, datetime.now(timezone.utc))
+    step_up(session_id, None)  # cancelled -> CRITICAL -> account locked
+
+    # Every normal route (telemetry, auth check, portal) uses this dependency.
+    with pytest.raises(HTTPException) as error:
+        auth.require_authorized_user(token)
+    assert error.value.status_code == 423 and "authenticator" in error.value.detail
+    with pytest.raises(HTTPException):
+        auth.require_authorized_claims(token)
+    # The lock status and unlock routes still answer.
+    assert auth.require_user_even_if_locked(token) == USER
+    status = routes.risk_lock_status(user_id=USER)
+    assert status["locked"] is True and status["reason"] == "step-up cancelled"
+    assert routes.risk_locks(_=USER)[0]["user_id"] == USER
+
+    code = totp.code_at(SECRET, datetime.now(timezone.utc).timestamp())
+    wrong = "000000" if code != "000000" else "111111"
+    assert routes.risk_unlock(routes.UnlockCode(code=wrong), user_id=USER)["locked"] is True
+    assert routes.risk_unlock(routes.UnlockCode(code=code), user_id=USER) == {
+        "locked": False, "unlocked": True}
+    assert auth.require_authorized_user(token) == USER
+    assert routes.risk_locks(_=USER) == []
+
+
+def test_unlock_errors(database):
+    with pytest.raises(ValidationError):
+        routes.UnlockCode(code="12ab56")
+    DatabaseRiskStore().lock_account("auth0|u2", datetime.now(timezone.utc))
+    with pytest.raises(HTTPException) as error:
+        routes.risk_unlock(routes.UnlockCode(code="123456"), user_id="auth0|u2")
+    assert error.value.status_code == 409  # never enrolled: an admin must unlock
+    store = DatabaseRiskStore()
+    store.lock_account(USER, datetime.now(timezone.utc))
+    now = datetime.now(timezone.utc)
+    for _ in range(10):
+        store.add_totp_failure(USER, now, timedelta(hours=1))
+    with pytest.raises(HTTPException) as error:
+        routes.risk_unlock(routes.UnlockCode(code="123456"), user_id=USER)
+    assert error.value.status_code == 429
+
+
+def test_unlock_account_script(database, capsys):
+    from src.risk import unlock_account
+
+    unlock_account.main(["--list"])
+    assert "No locked accounts." in capsys.readouterr().out
+    DatabaseRiskStore().lock_account(USER, datetime.now(timezone.utc), "test")
+    unlock_account.main(["--list"])
+    assert USER in capsys.readouterr().out
+    unlock_account.main(["--user", USER])
+    assert "Unlocked" in capsys.readouterr().out
+    assert DatabaseRiskStore().get_account_lock(USER) is None

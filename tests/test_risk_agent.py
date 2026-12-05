@@ -60,6 +60,7 @@ import pytest  # noqa: E402
 from src.risk import totp  # noqa: E402
 from src.risk.service import (  # noqa: E402
     ACCOUNT_FAILURE_LIMIT, FAILURE_WINDOW, MAX_CODE_ATTEMPTS, NotEnrolledError, RiskService,
+    TooManyCodesError,
 )
 
 KEYBOARD = {
@@ -88,6 +89,7 @@ class DictStore:
     def __init__(self, models):
         self.models, self.sessions, self.events = models, {}, []
         self.totp = {}
+        self.locks = {}
 
     def get_totp(self, user_id):
         return dict(self.totp[user_id]) if user_id in self.totp else None
@@ -95,6 +97,16 @@ class DictStore:
     def put_totp(self, user_id, secret_encrypted):
         self.totp[user_id] = {"secret_encrypted": secret_encrypted, "last_step": None,
                               "failure_count": 0, "failure_window_start": None}
+
+    def lock_account(self, user_id, now, reason=None, session_id=None):
+        self.locks.setdefault(user_id, {"user_id": user_id, "locked_at": now.isoformat(),
+                                        "reason": reason, "session_id": session_id})
+
+    def get_account_lock(self, user_id):
+        return self.locks.get(user_id)
+
+    def unlock_account(self, user_id):
+        return self.locks.pop(user_id, None) is not None
 
     def add_totp_failure(self, user_id, now, window):
         row = self.totp[user_id]
@@ -265,3 +277,55 @@ def test_last_try_warning_also_comes_from_the_account_limit(enrolled):
     _windows(service, 300, 6)
     assert service.step_up("auth0|u1", "s1", _wrong(now), now=now)["last_try"] is True
     assert service.step_up("auth0|u1", "s1", _wrong(now), now=now)["risk_state"] == "CRITICAL"
+
+
+def test_critical_session_locks_the_account(enrolled):
+    service = RiskService(enrolled)
+    _windows(service, 60, 5)
+    assert enrolled.get_account_lock("auth0|u1") is None
+    _windows(service, 300, 6, START + timedelta(minutes=2))
+    service.step_up("auth0|u1", "s1", None)  # cancel -> CRITICAL
+    lock = enrolled.get_account_lock("auth0|u1")
+    assert lock["reason"] == "step-up cancelled" and lock["session_id"] == "s1"
+    # Further windows of the ended session do not create a second lock row.
+    _windows(service, 60, 2, START + timedelta(minutes=5))
+    assert len(enrolled.locks) == 1
+
+
+def test_unlock_needs_the_authenticator_code(enrolled):
+    service = RiskService(enrolled)
+    now = START + timedelta(minutes=3)
+    assert service.unlock_with_code("auth0|u1", _code(now), now=now) == {
+        "locked": False, "unlocked": False}
+    _windows(service, 300, 6)
+    service.step_up("auth0|u1", "s1", None)
+    wrong = service.unlock_with_code("auth0|u1", _wrong(now), now=now)
+    assert wrong["locked"] is True and wrong["code_accepted"] is False
+    assert enrolled.events[-1]["note"] == "wrong one-time code (unlock)"
+    right = service.unlock_with_code("auth0|u1", _code(now), now=now)
+    assert right == {"locked": False, "unlocked": True}
+    assert enrolled.get_account_lock("auth0|u1") is None
+    assert enrolled.events[-1]["action"] == "ACCOUNT_UNLOCKED"
+
+
+def test_unlock_respects_the_account_limit(enrolled):
+    service = RiskService(enrolled)
+    now = START + timedelta(minutes=3)
+    _windows(service, 300, 6)
+    service.step_up("auth0|u1", "s1", None)
+    for attempt in range(1, ACCOUNT_FAILURE_LIMIT):
+        result = service.unlock_with_code("auth0|u1", _wrong(now), now=now)
+        assert result["last_try"] is (attempt == ACCOUNT_FAILURE_LIMIT - 1)
+    service.unlock_with_code("auth0|u1", _wrong(now), now=now)
+    with pytest.raises(TooManyCodesError):
+        service.unlock_with_code("auth0|u1", _code(now), now=now)
+    later = now + FAILURE_WINDOW + timedelta(minutes=1)
+    assert service.unlock_with_code("auth0|u1", _code(later), now=later)["unlocked"] is True
+
+
+def test_unlock_without_an_authenticator(monkeypatch):
+    monkeypatch.setenv(totp.KEY_ENV, KEY)
+    store = DictStore([tiny_model()])
+    store.lock_account("auth0|u1", START)
+    with pytest.raises(NotEnrolledError):
+        RiskService(store).unlock_with_code("auth0|u1", "123456")

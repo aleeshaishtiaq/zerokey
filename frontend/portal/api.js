@@ -78,6 +78,10 @@ async function send(method, path, { query, body, raw = false } = {}) {
     if (response.status === 401) {
       unauthorizedHandler();
     }
+    if (response.status === 423) {
+      // ZeroKey locked the account: reload so the sign-in page asks for the code.
+      window.location.reload();
+    }
     const detail = payload?.detail;
     if (Array.isArray(detail)) {
       const { fieldErrors, message } = describeValidation(detail);

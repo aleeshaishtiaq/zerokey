@@ -426,9 +426,9 @@ function renderProfile() {
   const consent = localStorage.getItem('zerokeyTelemetryConsent');
   $('#profile-body').innerHTML = `<div class="profile-layout">
     <article class="panel profile-card"><span class="avatar-xl">${esc(me.name.split(/\s+/).slice(0, 2).map((p) => p[0]).join('').toUpperCase())}</span>
-      <h2 id="profile-name">${esc(me.name)}</h2><p>${esc(roleLabel(me.role))}, TCL</p>${badge(me.active ? 'active' : 'inactive', me.active ? 'Active staff' : 'Blocked')}</article>
+      <h2 id="profile-name">${esc(me.name)}</h2><p>TCL - Telecommunication Company Limited</p>${badge(me.active ? 'active' : 'inactive', me.active ? 'Active staff' : 'Blocked')}</article>
     <article class="panel">${detailGrid([
-    ['Name', me.name], ['Email', me.email], ['Role', roleLabel(me.role)], ['Company', 'TCL - Telecommunication Company Limited'], ['Staff since', fmt.date(me.created_at)],
+    ['Name', me.name], ['Email', me.email], ['Company', 'TCL - Telecommunication Company Limited'], ['Staff since', fmt.date(me.created_at)],
     ['Last seen', fmt.dateTime(me.last_seen_at)], ['Behavioral telemetry', consent === 'granted' ? 'Allowed' : consent === 'declined' ? 'Not allowed' : 'Not chosen yet'],
   ])}</article>
     <article class="panel password-card" id="password-card"><h2>Password</h2><p class="muted">Checking how you sign in…</p></article></div>`;
