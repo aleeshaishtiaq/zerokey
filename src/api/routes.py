@@ -309,6 +309,32 @@ def risk_honeypot(
     return _require_risk_service().honeypot(user_id, str(body.session_id))
 
 
+class RestoreSession(FeatureModel):
+    # Owner of the session, for a session the risk engine has not stored yet.
+    user_id: str | None = Field(default=None, max_length=200)
+    reason: str | None = Field(default=None, max_length=200)
+
+
+@router.post("/risk/sessions/{session_id}/restore")
+def restore_risk_session(
+    session_id: UUID,
+    body: RestoreSession,
+    actor: str = Depends(require_authorized_user),
+) -> dict[str, object]:
+    """Unfreeze a session the risk engine froze (step-up, privileges removed or ended).
+
+    The dashboard can only unfreeze; freezing is done by the risk engine. The
+    browser gets the new state with its next telemetry window (about 15 s).
+    """
+    service = _require_risk_service()
+    try:
+        return service.restore(str(session_id), actor, owner=body.user_id, reason=body.reason)
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+
 @router.get("/risk/session/{session_id}")
 def risk_session(
     session_id: UUID,

@@ -7,23 +7,23 @@ import {
   Shield,
   Sun,
   UserCog,
-  Users,
   Activity,
-  Radio,
+  ScrollText,
   ShieldAlert,
+  UsersRound,
 } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 
 const nav = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
-  { to: '/employees', label: 'Employees', icon: Users },
+  { to: '/users', label: 'Users', icon: UsersRound },
   { to: '/devices', label: 'Devices', icon: Laptop },
   { to: '/sessions', label: 'Sessions', icon: Activity },
-  { to: '/telemetry', label: 'Telemetry', icon: Radio },
+  { to: '/logs', label: 'Logs', icon: ScrollText },
   { to: '/risk', label: 'Live Risk', icon: ShieldAlert },
   { to: '/alerts', label: 'Alerts', icon: AlertTriangle },
   { to: '/reports', label: 'Security Reports', icon: FileText },
-  { to: '/accounts', label: 'Account Management', icon: UserCog },
+  { to: '/accounts', label: 'Frozen Sessions', icon: UserCog },
 ];
 
 export function Sidebar({

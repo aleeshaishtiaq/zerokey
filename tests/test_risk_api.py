@@ -205,3 +205,31 @@ def test_unlock_account_script(database, capsys):
     unlock_account.main(["--user", USER])
     assert "Unlocked" in capsys.readouterr().out
     assert DatabaseRiskStore().get_account_lock(USER) is None
+
+
+def restore(session_id, user=None, reason=None):
+    return routes.restore_risk_session(
+        session_id, routes.RestoreSession(user_id=user, reason=reason), actor="auth0|admin")
+
+
+def test_dashboard_can_only_unfreeze(database):
+    start = datetime.now(timezone.utc)
+    normal = uuid4()
+    send(normal, 60, 5, start)
+    with pytest.raises(HTTPException) as error:
+        restore(normal)
+    assert error.value.status_code == 409  # not frozen
+    with pytest.raises(HTTPException) as error:
+        restore(uuid4())
+    assert error.value.status_code == 404
+    frozen = uuid4()
+    send(frozen, 300, 6, start)
+    assert step_up(frozen, None)["risk_state"] == "CRITICAL"
+    result = restore(frozen, reason="checked with the member")
+    assert result["risk_state"] == "LOW" and result["actor"] == "auth0|admin"
+    state = routes.risk_session(frozen, _=USER)
+    assert state["risk_state"] == "LOW" and state["step_up_pending"] is False
+    later = send(frozen, 60, 5, start + timedelta(minutes=2))
+    assert later[-1]["risk"]["risk_state"] in ("LOW", "MEDIUM")
+    notes = [e["note"] or "" for e in routes.risk_events(session_id=frozen, limit=50, _=USER)]
+    assert any("restored by an administrator: checked" in n for n in notes)

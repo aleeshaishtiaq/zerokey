@@ -239,6 +239,87 @@ training data.
 - Tests: `tests/test_portal_api.py` (21 tests, SQLite).
 - Open: put `PORTAL_SECRET_KEY` in `.env` and in Vercel, run the seed once
   against Supabase, then sign in with the seeded admin account.
+### 2026-12-05 — Aleesha (dashboard behaviour monitor, branch `feature/dashboard-pro`)
+- Overview: new **Live behaviour monitor** (two linked step charts like a
+  device monitor): confidence that it is the real user (0–100 %) and typing
+  or mouse speed per live user over 24 h, 48 h or 7 days, hourly medians,
+  shared hover. Replaces the two "per day" speed charts.
+- Gentle motion: panels rise in on page load, KPI numbers count up, chart
+  lines draw in, cards lift on hover; all off with "reduce motion".
+
+### 2026-12-04 (night) — Aleesha (unfreeze only, IDs, one combined list, branch `feature/dashboard-pro`)
+- The dashboard can only **unfreeze**: block, freeze, step-up, restrict and
+  end were removed (UI and API). Freezing stays with the risk engine. New
+  `POST /api/risk/sessions/{id}/restore` (409 if not frozen); the
+  `risk_admin_controls` table and the block endpoints were dropped before
+  merge. Test `test_dashboard_can_only_unfreeze`.
+- Users are shown by **user ID and device ID** (live: Auth0 ID and hashed
+  device ID; UB: dataset user ID and keyboard device ID), no names.
+- Live and UB dataset are **one list** in Users, Devices, Sessions and
+  Logs (source badge and an optional filter). Employees merged into Users;
+  "Account Management" is now **Frozen Sessions**.
+
+### 2026-12-04 (evening) — Aleesha (behaviour dashboard, branch `feature/dashboard-pro`)
+- No model scores in the dashboard any more: the Model Results page, the
+  accuracy/EER cards, grades and ranks were removed (with
+  `modelResults.json`, `results.ts` and `export_dashboard_results.py`).
+- Overview rebuilt around behaviour: team cards with today's typing and
+  mouse speed against each member's usual value, "needs attention" list
+  (risky sessions, unusual behaviour today), typing and mouse speed per day,
+  activity by hour, team vs typical UB subject, live activity chart.
+- Live user page: usual vs today behaviour profile (12 features, with team
+  and UB reference), behaviour by day, active hours. UB subject page: where
+  the subject stands among all 148 for each feature, plus its sessions and
+  recordings. Shared helpers in `dashboard/src/lib/behaviour.ts`.
+
+### 2026-12-04 (later) — Aleesha (live admin actions, branch `feature/dashboard-pro`)
+- Employees, Devices, Sessions, session detail, Alerts, Security Reports and
+  Account Management now use live data (team members, hashed devices,
+  telemetry sessions, High+ risk decisions). The old mock data
+  (`AppContext`, `mockData.ts`, report profiles) was removed.
+- Real administrator actions: step-up, remove privileges, end session,
+  restore (per session) and block/unblock a device or an account. New API
+  endpoints and table `risk_admin_controls` (see `docs/risk-engine.md`). The
+  browser gets the new state with its next telemetry response; extension
+  files are unchanged.
+- UB subject page (`/users/ub/042`) now also shows minutes recorded, the
+  change between session 1 and 3, activity and typing speed per session and
+  a behaviour profile table, from `dashboard/src/data/ubProfiles.json`
+  (made by the new `python -m src.training.export_ub_profiles`).
+- "Telemetry" is now **Logs** (`/logs`; `/telemetry` redirects): telemetry
+  windows, risk decisions, session actions and blocks in one list, with
+  type and user filters, search and the raw features per window.
+- UB dataset people next to the live team: Employees, Devices, Sessions and
+  Logs have a "ZeroKey team (live) / UB dataset" switch (`?source=ub`): 148
+  members, their hashed keyboard device IDs, 888 recordings (3 sessions x 2
+  tasks) and per-recording logs. The UB subject page lists the recordings
+  with a minute-by-minute typing and mouse chart. UB data is recorded, so
+  it has no block or session buttons.
+- Tests: 2 new risk API tests; full suite 152 passed.
+- Needs the API deployed (PR to `develop`) before the buttons work against
+  the live API; until then the dashboard shows a notice and the data is
+  still live.
+
+### 2026-12-04 — Aleesha (dashboard redesign, branch `feature/dashboard-pro`)
+- Admin dashboard shows the real users: the ZeroKey team (Areeba L01,
+  Aleesha L02, Azka L03) from live telemetry and the 148 UB subjects, with
+  each user's model results. New pages: **Users** (`/users`, team and UB
+  tabs), **user detail** (`/users/live/L02`, `/users/ub/042`: sessions,
+  activity per day, behaviour chart, risk decisions, personal model cards)
+  and **Model Results** (`/models`). The overview page was rebuilt; recent
+  activity, the risk chart and activity detection are kept. All other pages
+  are unchanged.
+- Data: live activity from the existing `GET /api/telemetry/export`,
+  `/api/risk/sessions`, `/api/risk/events`, `/api/telemetry/status` (no API
+  change). Model results in `dashboard/src/data/modelResults.json`, made by
+  the new `python -m src.training.export_dashboard_results` from the UB
+  `per_user.csv` files (UB grid rerun for v9 reproduced the published
+  numbers exactly: keyboard test EER 0.141, mouse 0.328). Live per-user
+  numbers come from `docs/model-results.md` section 6.
+- Live users are named by sorted user ID (L01, L02, L03) unless
+  `VITE_LIVE_USERS` is set in `dashboard/.env.local`.
+- Open: try it locally; if it is not wanted, switch back to `develop` and
+  delete the branch (nothing else depends on it).
 
 ### 2026-12-04 — Azka
 - Admin dashboard: new **Live Risk** page (sidebar link under Telemetry,

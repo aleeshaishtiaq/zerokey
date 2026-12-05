@@ -133,6 +133,13 @@ attribute and the portal address stays the same.
 | `GET /api/risk/lock` | is the signed-in account locked (works while locked) |
 | `POST /api/risk/unlock` | `{code}` (6 digits): unlock with the authenticator code (works while locked) |
 | `GET /api/risk/locks` | locked accounts (dashboard) |
+| `POST /api/risk/sessions/{session_id}/restore` | admin: `{user_id?, reason?}`; unfreezes a session the engine froze (HIGH step-up, VERY_HIGH, CRITICAL) back to LOW; 409 if it is not frozen |
+
+The dashboard can only unfreeze. Freezing (step-up, loss of privileges,
+soft block) is decided by the risk engine alone. The browser gets the new
+state with the session's next telemetry response (about 15 seconds); the
+extension is not changed. Each restore is a `risk_events` row whose note
+says "restored by an administrator" and the reason.
 
 Tables `risk_models`, `risk_sessions`, `risk_events`, `risk_totp`, `risk_account_locks` are created on first use;
 nothing existing is changed or deleted. Risk scoring never blocks a telemetry

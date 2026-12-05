@@ -130,6 +130,31 @@ class RiskService:
                           event=result["decision_score"] is not None
                           or result["risk_state"] != data.get("level", "LOW"))
 
+    def restore(self, session_id, actor, owner=None, reason=None, now=None):
+        """Unfreeze a session from the dashboard (step-up, removed privileges or ended).
+
+        The risk engine starts scoring the session again from LOW. Freezing is
+        only done by the risk engine itself, never by the dashboard.
+        """
+        now = now or datetime.now(timezone.utc)
+        state, data = self._load(session_id)
+        owner = data.get("user_id") or owner
+        if not owner:
+            raise LookupError("this session is not known yet")
+        if state.level in ("LOW", "MEDIUM") and not (state.critical or state.step_up_pending):
+            raise ValueError("this session is not frozen")
+        state.scores = {"keyboard": deque(), "mouse": deque()}
+        state.above_strict = state.above_very_high = 0
+        state.step_up_pending = False
+        state.critical = False
+        state.level = "LOW"
+        data.pop("step_up_requested_at", None)
+        data.pop("step_up_failures", None)
+        note = "session restored by an administrator" + (f": {reason}" if reason else "")
+        result = RiskAgent._result(state, None, None, None, 0, note)
+        result["actor"] = actor
+        return self._save(owner, session_id, state, data, now, result)
+
     def step_up(self, user_id, session_id, code=None, now=None):
         """Check the one-time code (TOTP) of a step-up.
 
