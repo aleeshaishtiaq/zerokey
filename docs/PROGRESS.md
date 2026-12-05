@@ -116,6 +116,11 @@ training data.
 
 ## Log
 
+### 2026-12-05 — Aleesha (portal: role hidden, branch `ui/hide-role-label`)
+- My profile and the top bar no longer show the staff role ("Super admin");
+  the top bar shows "TCL" under the name. Roles still work and can still be
+  changed by a super admin in Settings → Staff.
+
 ### 2026-12-05 — Azka
 - Found with the new portal: after "Session ended", a reload, a new tab or
   "Sign in" opened the portal again without a password (the block was only on
