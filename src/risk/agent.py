@@ -34,6 +34,7 @@ Flow (see the report: AI model score -> Risk State Mapper -> response):
 
 from collections import deque
 from dataclasses import dataclass, field
+from statistics import median
 
 LEVELS = ("LOW", "MEDIUM", "HIGH", "VERY_HIGH", "CRITICAL")
 ACTIONS = {
@@ -90,7 +91,7 @@ class RiskAgent:
         if len(history) < scorer.decision_windows:
             return self._result(state, modality, window_score, None, len(history),
                                 "collecting the first minute")
-        decision = sum(history) / len(history)
+        decision = median(history)
         t = scorer.thresholds
         state.above_strict = state.above_strict + 1 if decision > t["t_strict"] else 0
         very_high = t.get("t_very_high", t["t_strict"])
