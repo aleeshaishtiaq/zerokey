@@ -62,34 +62,86 @@ def ui():
     return json.loads(output.stdout)
 
 
-def test_low_and_high_show_status_and_step_up_dialog(ui):
+def test_low_and_medium_leave_the_page_alone(ui):
     assert ui["low"]["chip"] == "ZeroKey risk: LOW | 93% like you"
-    assert ui["low"]["dialog"] is False
-    assert ui["high"]["dialog"] is True and ui["high"]["disabled"] == [False, True]
+    for state in ("low", "medium"):
+        assert ui[state]["dialog"] is False and ui[state]["removed"] is False
+        assert ui[state]["disabled"] == [False, False, True, False]  # as the portal had them
+        assert ui[state]["blurred"] == [False, False] and ui[state]["held_events"] == 0
 
 
-def test_very_high_disables_sensitive_controls_until_verified(ui):
-    assert ui["very_high"]["disabled"] == [True, True] and ui["very_high"]["blockers"] == 3
-    assert ui["very_high"]["dialog"] is False  # silent, no step-up box
-    assert ui["very_high"]["blurred"] == [True, True]
-    assert ui["back_to_low"]["blurred"] == [False, False]
-    # Back to LOW: controls return to how the portal had them.
-    assert ui["back_to_low"]["disabled"] == [False, True] and ui["back_to_low"]["blockers"] == 0
-    assert ui["back_to_low"]["dialog"] is False
+def test_high_removes_privileges_under_the_step_up_dialog(ui):
+    assert ui["high"]["dialog"] is True and ui["high"]["removed"] is True
+    assert ui["high"]["disabled"] == [True, True, True, True]
+    assert ui["high"]["blurred"] == [True, True]
+
+
+def test_very_high_disables_every_control_and_blurs_the_data(ui):
+    very_high = ui["very_high"]
+    assert very_high["dialog"] is False  # silent, no step-up box
+    assert very_high["disabled"] == [True, True, True, True]  # topbar, export, billing, search
+    assert very_high["blurred"] == [True, True]  # KPI cards and table
+    assert very_high["inner_blurred"] is False  # no double blur inside a blurred block
+    assert very_high["heading_blurred"] is False  # page titles stay readable
+    assert very_high["nav_disabled"] is False and very_high["held_events"] == 7
+    assert very_high["watching"] is True
+    assert ui["titles"]["export"] == "This action is not available right now."
+
+
+def test_very_high_holds_actions_but_keeps_navigation_and_telemetry(ui):
+    events = ui["events"]
+    assert events["nav_click"] is False  # sidebar still changes pages
+    assert events["typing_letter"] is False  # keystrokes still reach the collector
+    assert events["zerokey_dialog"] is False  # the step-up dialog keeps working
+    for name in ("person_click", "blurred_click", "button_click", "submit",
+                 "enter_on_field", "copy_blurred"):
+        assert events[name] is True, name
+
+
+def test_pages_rendered_later_are_locked_too(ui):
+    assert ui["new_page"] == {"table_blurred": True, "button_disabled": True}
+
+
+def test_low_gives_everything_back_as_it_was(ui):
+    back = ui["back_to_low"]
+    assert back["disabled"] == [False, False, True, False] and back["blurred"] == [False, False]
+    assert back["held_events"] == 0 and back["watching"] is False and back["dialog"] is False
+    restored = ui["restored"]
+    assert restored["export_title"] == "Export CSV" and restored["quick_title"] is None
+    assert restored["new_button"] is False and restored["new_table"] is False
+    assert restored["leftover_marks"] == 0 and restored["button_click"] is False
 
 
 def test_step_up_box_asks_for_the_authenticator_code(ui):
     html = ui["box_html"]
     assert 'autocomplete="one-time-code"' in html and 'maxlength="6"' in html
     assert "Cancel" in html and "Verify" in html
+    assert "stays locked until you verify" in html
     assert ui["empty_code"] == {"open": True, "error": "Enter the 6-digit code.", "input": ""}
-    assert ui["wrong_code"] == {"open": True, "error": "Wrong code.", "input": ""}
+    assert ui["wrong_code"] == {"open": True, "error": "Wrong code.", "input": "", "removed": True}
     assert ui["enter_sent"] is True
     assert ui["right_code"]["open"] is False
     assert ui["right_code"]["chip"] == "ZeroKey risk: LOW | 90% like you"
+    assert ui["right_code"]["removed"] is False  # correct code gives the page back
     assert ui["right_code"]["keystroke_hidden"] is True  # code typing is not telemetry
-    # The empty code never reached the extension; Cancel sends no code.
-    assert ui["requests"] == [["s2", "000000"], ["s2", "123456"], ["s3", None]]
+    # The empty code never reached the extension; Cancel sends nothing.
+    assert ui["requests"] == [["s2", "000000"], ["s2", "123456"]]
+
+
+def test_cancel_keeps_the_page_locked_without_ending_the_session(ui):
+    cancel = ui["cancel"]
+    assert cancel["open"] is False and cancel["blocked"] is False
+    assert cancel["removed"] is True  # still blurred and disabled
+    assert cancel["chip"] == "ZeroKey risk: HIGH | 20% like you | Click to verify"
+    assert cancel["chip_role"] == "button"
+    # The next HIGH window does not push the dialog back on the user.
+    assert ui["next_high"] == {"open": False, "removed": True}
+    assert ui["after_cancel_very_high"] == {
+        "open": False, "chip": "ZeroKey risk: VERY HIGH | 10% like you"}
+    # Clicking the chip opens the code dialog again.
+    assert ui["chip_reopens"] == {"open": True, "chip": "ZeroKey risk: HIGH | 25% like you"}
+    # After LOW, a new HIGH asks for the code again.
+    assert ui["new_high_after_low"] is True
 
 
 def test_critical_blocks_the_page_for_good(ui):

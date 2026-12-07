@@ -4,18 +4,42 @@
 //   LOW        CONTINUE            small status chip only
 //   MEDIUM     MONITOR             status chip turns amber
 //   HIGH       STEP_UP             "Verify it's you" dialog: 6-digit code of the
-//                                  user's authenticator app (TOTP); Cancel ends
-//                                  the session
-//   VERY_HIGH  LOSS_OF_PRIVILEGES  every [data-zerokey-sensitive] control is
-//                                  disabled and blurred silently; the rest of
-//                                  the page stays readable
+//                                  user's authenticator app (TOTP). Privileges
+//                                  are removed under the dialog at the same time
+//                                  (see VERY_HIGH). Cancel only closes the dialog:
+//                                  the page stays locked and the status chip
+//                                  opens the dialog again.
+//   VERY_HIGH  LOSS_OF_PRIVILEGES  every button and form field of the portal is
+//                                  disabled and the data on every page (tables,
+//                                  figures, customer details) is blurred; the
+//                                  sidebar still changes pages, but each new page
+//                                  is locked the same way as soon as it renders
 //   CRITICAL   SOFT_BLOCK          session ended: the page no longer accepts
 //                                  input and collection stops (report UC-08)
 //
-// The portal marks sensitive controls (submit, delete, export, transfer) with
-// the attribute data-zerokey-sensitive, so the portal layout can change freely.
+// Privileges come back only when the risk returns to LOW or MEDIUM (for example
+// after a correct code in the step-up dialog).
 (() => {
-  const SENSITIVE_SELECTOR = '[data-zerokey-sensitive]';
+  // Controls that are disabled while privileges are removed.
+  const CONTROL_SELECTOR = [
+    'button', 'input', 'select', 'textarea', '[role="button"]', '[data-zerokey-sensitive]',
+  ].join(', ');
+  // Links that start an action or open a record; clicks on them are held.
+  const ACTION_LINK_SELECTOR = 'a.button, a.row-action, a.person, a.mono-link, a[target="_blank"]';
+  // Data that is blurred on every page.
+  const DATA_SELECTOR = [
+    'table', '.data-table', '.doc-table', '.table-wrap',
+    '.kpi-grid', '.kpi', '.summary-strip', '.stat-strip', '.hero-stats',
+    '.person', '.profile-card', '.profile-head', '.profile-id', '.package-card',
+    '.timeline', '.doc-amount', '[data-zerokey-sensitive]',
+  ].join(', ');
+  const ROOT_ID = 'zerokey-risk-root';
+  const LOCKED = 'data-zerokey-locked';
+  const BLURRED = 'data-zerokey-blurred';
+  const OLD_TITLE = 'data-zerokey-title';
+  const BLUR = 'blur(6px)';
+  const NOT_AVAILABLE = 'This action is not available right now.';
+  const HELD_EVENTS = ['click', 'dblclick', 'submit', 'change', 'keydown', 'copy', 'cut'];
   const COLORS = {
     LOW: '#1e8e3e', MEDIUM: '#f9ab00', HIGH: '#e8710a', VERY_HIGH: '#d93025', CRITICAL: '#a50e0e',
   };
@@ -24,7 +48,10 @@
   let dialog = null;
   let blocker = null;
   let privilegesRemoved = false;
+  let observer = null;
+  let lockQueued = false;
   let stepUpRunning = false;
+  let stepUpDismissed = false;  // Cancel pressed: no dialog until the chip is clicked
   let current = { state: 'LOW', sessionId: null };
   let options = { requestStepUp: null, onBlocked: null };
 
@@ -33,7 +60,7 @@
       return Boolean(root);
     }
     const host = document.createElement('div');
-    host.id = 'zerokey-risk-root';
+    host.id = ROOT_ID;
     host.style.all = 'initial';
     document.body.appendChild(host);
     root = host.attachShadow({ mode: 'closed' });
@@ -60,6 +87,11 @@
     return true;
   }
 
+  // The step-up dialog was cancelled and the API still asks for a code.
+  function canVerify() {
+    return current.state === 'HIGH' && stepUpDismissed && !dialog && !blocker;
+  }
+
   function showChip(state, confidence) {
     if (!ensureRoot()) {
       return;
@@ -67,20 +99,117 @@
     if (!chip) {
       chip = document.createElement('div');
       chip.className = 'chip';
+      chip.addEventListener('click', () => {
+        if (canVerify()) {
+          stepUpDismissed = false;
+          showStepUpDialog();
+          showChip(current.state, current.confidence);
+        }
+      });
       root.appendChild(chip);
     }
     chip.style.background = COLORS[state] ?? '#5f6368';
     const label = state.replace('_', ' ');
-    chip.textContent = typeof confidence === 'number'
+    const text = typeof confidence === 'number'
       ? `ZeroKey risk: ${label} | ${Math.round(confidence * 100)}% like you`
       : `ZeroKey risk: ${label}`;
+    const offerCode = canVerify();
+    chip.textContent = offerCode ? `${text} | Click to verify` : text;
+    chip.style.cursor = offerCode ? 'pointer' : 'default';
+    chip.setAttribute('role', offerCode ? 'button' : 'status');
   }
 
-  function blockSensitiveEvent(event) {
+  function isZeroKey(element) {
+    return Boolean(element.closest(`#${ROOT_ID}`));
+  }
+
+  function lockControl(element) {
+    if (element.hasAttribute(LOCKED) || isZeroKey(element)) {
+      return;
+    }
+    element.setAttribute(LOCKED, element.disabled ? 'was-disabled' : 'yes');
+    if (element.hasAttribute('title')) {
+      element.setAttribute(OLD_TITLE, element.getAttribute('title'));
+    }
+    element.disabled = true;
+    element.setAttribute('aria-disabled', 'true');
+    element.setAttribute('title', NOT_AVAILABLE);
+  }
+
+  function unlockControl(element) {
+    element.disabled = element.getAttribute(LOCKED) === 'was-disabled';
+    element.removeAttribute(LOCKED);
+    element.removeAttribute('aria-disabled');
+    if (element.hasAttribute(OLD_TITLE)) {
+      element.setAttribute('title', element.getAttribute(OLD_TITLE));
+      element.removeAttribute(OLD_TITLE);
+    } else {
+      element.removeAttribute('title');
+    }
+  }
+
+  function blurData(element) {
+    if (element.hasAttribute(BLURRED) || isZeroKey(element)
+        || element.parentElement?.closest(`[${BLURRED}]`)) {
+      return;  // already blurred, or inside a blurred block (no double blur)
+    }
+    element.setAttribute(BLURRED, element.style.filter || '');
+    element.style.filter = BLUR;
+  }
+
+  function unblurData(element) {
+    element.style.filter = element.getAttribute(BLURRED) ?? '';
+    element.removeAttribute(BLURRED);
+  }
+
+  // Locks everything that is on the page now; called again for each re-render.
+  function lockPage() {
+    lockQueued = false;
+    if (!privilegesRemoved) {
+      return;
+    }
+    document.querySelectorAll(CONTROL_SELECTOR).forEach(lockControl);
+    document.querySelectorAll(DATA_SELECTOR).forEach(blurData);
+  }
+
+  function queueLock() {
+    if (!lockQueued) {
+      lockQueued = true;
+      Promise.resolve().then(lockPage);
+    }
+  }
+
+  // The portal is a single-page app: pages, tables and dialogs are rendered
+  // after the risk arrives, so new content is locked as soon as it appears.
+  function watchPage(on) {
+    if (on && !observer && typeof MutationObserver === 'function' && document.body) {
+      observer = new MutationObserver(queueLock);
+      observer.observe(document.body, { childList: true, subtree: true });
+    } else if (!on && observer) {
+      observer.disconnect();
+      observer = null;
+    }
+  }
+
+  // Disabled buttons send no clicks; this also holds links that start an
+  // action, clicks on blurred data, form submits, Enter on controls and
+  // copying of blurred data. ZeroKey's own dialog is never held.
+  function holdEvent(event) {
     const target = event.target instanceof Element ? event.target : null;
-    const control = target?.closest(SENSITIVE_SELECTOR)
-      ?? (event.type === 'submit' ? target?.querySelector(SENSITIVE_SELECTOR) : null);
-    if (control) {
+    if (!target || isZeroKey(target)) {
+      return;
+    }
+    let held;
+    if (event.type === 'submit') {
+      held = true;
+    } else if (event.type === 'keydown') {
+      held = (event.key === 'Enter' || event.key === ' ')
+        && Boolean(target.closest(`${CONTROL_SELECTOR}, ${ACTION_LINK_SELECTOR}`));
+    } else {
+      held = Boolean(target.closest(
+        `${CONTROL_SELECTOR}, ${ACTION_LINK_SELECTOR}, [${LOCKED}], [${BLURRED}]`));
+    }
+    if (held) {
       event.preventDefault();
       event.stopImmediatePropagation();
     }
@@ -91,29 +220,18 @@
       return;
     }
     privilegesRemoved = removed;
-    for (const element of document.querySelectorAll(SENSITIVE_SELECTOR)) {
-      if (removed) {
-        element.dataset.zerokeyWasDisabled = element.disabled ? 'true' : 'false';
-        element.dataset.zerokeyFilter = element.style.filter || '';
-        element.style.filter = 'blur(3px)';
-        element.disabled = true;
-        element.setAttribute('aria-disabled', 'true');
-        element.title = 'This action is not available right now.';
-      } else {
-        element.disabled = element.dataset.zerokeyWasDisabled === 'true';
-        element.style.filter = element.dataset.zerokeyFilter ?? '';
-        delete element.dataset.zerokeyFilter;
-        element.removeAttribute('aria-disabled');
-        element.removeAttribute('title');
-        delete element.dataset.zerokeyWasDisabled;
-      }
+    if (removed) {
+      lockPage();
+    } else {
+      document.querySelectorAll(`[${LOCKED}]`).forEach(unlockControl);
+      document.querySelectorAll(`[${BLURRED}]`).forEach(unblurData);
     }
-    // Also catches controls the portal adds later and links styled as buttons.
-    for (const type of ['click', 'submit', 'keydown']) {
+    watchPage(removed);
+    for (const type of HELD_EVENTS) {
       if (removed) {
-        document.addEventListener(type, blockSensitiveEvent, true);
+        document.addEventListener(type, holdEvent, true);
       } else {
-        document.removeEventListener(type, blockSensitiveEvent, true);
+        document.removeEventListener(type, holdEvent, true);
       }
     }
   }
@@ -134,7 +252,7 @@
         <h2>Verify it's you</h2>
         <p>Your recent typing and mouse use do not match your usual behaviour.
         Enter the 6-digit code from your authenticator app (ZeroKey) to continue.
-        Cancelling ends this session.</p>
+        If you cancel, this page stays locked until you verify.</p>
         <input type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6"
           placeholder="000000" aria-label="6-digit code">
         <div>
@@ -190,7 +308,15 @@
       }
     }
     verify.addEventListener('click', () => send(input.value.trim()));
-    cancel.addEventListener('click', () => send(null));
+    // Cancel keeps the session: the page stays locked, nothing goes to the API.
+    cancel.addEventListener('click', () => {
+      if (stepUpRunning) {
+        return;
+      }
+      stepUpDismissed = true;
+      closeDialog();
+      showChip(current.state, current.confidence);
+    });
     root.appendChild(dialog);
   }
 
@@ -221,26 +347,37 @@
     if (!risk || typeof risk.risk_state !== 'string' || blocker) {
       return;
     }
-    current = { state: risk.risk_state, sessionId: sessionId ?? current.sessionId };
-    showChip(risk.risk_state, risk.confidence_genuine);
+    current = {
+      state: risk.risk_state,
+      sessionId: sessionId ?? current.sessionId,
+      confidence: risk.confidence_genuine,
+    };
+    if (risk.risk_state !== 'HIGH' && risk.risk_state !== 'VERY_HIGH') {
+      stepUpDismissed = false;  // LOW/MEDIUM: a new HIGH asks for the code again
+    }
     switch (risk.risk_state) {
       case 'CRITICAL':
         setPrivilegesRemoved(true);
         showBlocked();
         break;
       case 'VERY_HIGH':
-        // Silent: no dialog, sensitive controls stop working.
+        // No dialog: buttons stay disabled and data stays blurred.
         closeDialog();
         setPrivilegesRemoved(true);
         break;
       case 'HIGH':
-        // Controls removed at VERY_HIGH stay removed until the risk is LOW.
-        showStepUpDialog();
+        // Privileges go at once, under the step-up dialog, so closing or
+        // ignoring the dialog does not give the page back.
+        setPrivilegesRemoved(true);
+        if (!stepUpDismissed) {
+          showStepUpDialog();
+        }
         break;
       default:
         closeDialog();
         setPrivilegesRemoved(false);
     }
+    showChip(risk.risk_state, risk.confidence_genuine);
   }
 
   globalThis.ZeroKeyRisk = Object.freeze({
@@ -249,5 +386,6 @@
       options = { ...options, ...next };
     },
     isBlocked: () => Boolean(blocker),
+    privilegesRemoved: () => privilegesRemoved,
   });
 })();
