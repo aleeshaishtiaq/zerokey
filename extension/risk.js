@@ -9,11 +9,13 @@
 //                                  (see VERY_HIGH). Cancel only closes the dialog:
 //                                  the page stays locked and the status chip
 //                                  opens the dialog again.
-//   VERY_HIGH  LOSS_OF_PRIVILEGES  every button and form field of the portal is
-//                                  disabled and the data on every page (tables,
-//                                  figures, customer details) is blurred; the
-//                                  sidebar still changes pages, but each new page
-//                                  is locked the same way as soon as it renders
+//   VERY_HIGH  LOSS_OF_PRIVILEGES  the content of every page is blurred and every
+//                                  button and form field is disabled, except a
+//                                  few harmless ones (list search, filters, pages,
+//                                  menus, Sign out) so the user can keep typing
+//                                  and moving the mouse and the risk can fall
+//                                  again; the sidebar still changes pages and
+//                                  each new page is locked as soon as it renders
 //   CRITICAL   SOFT_BLOCK          session ended: the page no longer accepts
 //                                  input and collection stops (report UC-08)
 //
@@ -24,6 +26,14 @@
   const CONTROL_SELECTOR = [
     'button', 'input', 'select', 'textarea', '[role="button"]', '[data-zerokey-sensitive]',
   ].join(', ');
+  // Harmless controls that stay usable, so typing and mouse use can still be
+  // measured: searching or paging a blurred list reveals nothing.
+  const SAFE_SELECTOR = [
+    '[data-list-search]', '[data-filter]', '[data-page-size]', '[data-page]',
+    '#mobile-menu', '#profile-menu-button', '#logout-button',
+  ].join(', ');
+  // Page content that is blurred as a whole (around the harmless controls).
+  const CONTENT_ID = 'main-content';
   // Links that start an action or open a record; clicks on them are held.
   const ACTION_LINK_SELECTOR = 'a.button, a.row-action, a.person, a.mono-link, a[target="_blank"]';
   // Data that is blurred on every page.
@@ -124,7 +134,7 @@
   }
 
   function lockControl(element) {
-    if (element.hasAttribute(LOCKED) || isZeroKey(element)) {
+    if (element.hasAttribute(LOCKED) || isZeroKey(element) || element.matches(SAFE_SELECTOR)) {
       return;
     }
     element.setAttribute(LOCKED, element.disabled ? 'was-disabled' : 'yes');
@@ -150,8 +160,9 @@
 
   function blurData(element) {
     if (element.hasAttribute(BLURRED) || isZeroKey(element)
-        || element.parentElement?.closest(`[${BLURRED}]`)) {
-      return;  // already blurred, or inside a blurred block (no double blur)
+        || element.parentElement?.closest(`[${BLURRED}]`)
+        || element.querySelector(SAFE_SELECTOR)) {
+      return;  // already blurred, inside a blurred block, or holds a harmless control
     }
     element.setAttribute(BLURRED, element.style.filter || '');
     element.style.filter = BLUR;
@@ -162,6 +173,21 @@
     element.removeAttribute(BLURRED);
   }
 
+  // Blurs all page content: blocks without a harmless control are blurred
+  // whole; blocks holding one are opened up so only that control stays sharp.
+  function blurContent(element) {
+    for (const child of element.children) {
+      if (child.matches(SAFE_SELECTOR)) {
+        continue;
+      }
+      if (child.querySelector(SAFE_SELECTOR)) {
+        blurContent(child);
+      } else {
+        blurData(child);
+      }
+    }
+  }
+
   // Locks everything that is on the page now; called again for each re-render.
   function lockPage() {
     lockQueued = false;
@@ -170,6 +196,10 @@
     }
     document.querySelectorAll(CONTROL_SELECTOR).forEach(lockControl);
     document.querySelectorAll(DATA_SELECTOR).forEach(blurData);
+    const content = document.getElementById(CONTENT_ID);
+    if (content) {
+      blurContent(content);
+    }
   }
 
   function queueLock() {
@@ -196,7 +226,7 @@
   // copying of blurred data. ZeroKey's own dialog is never held.
   function holdEvent(event) {
     const target = event.target instanceof Element ? event.target : null;
-    if (!target || isZeroKey(target)) {
+    if (!target || isZeroKey(target) || target.closest(SAFE_SELECTOR)) {
       return;
     }
     let held;

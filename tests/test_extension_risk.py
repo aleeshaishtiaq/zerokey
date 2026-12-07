@@ -82,10 +82,19 @@ def test_very_high_disables_every_control_and_blurs_the_data(ui):
     assert very_high["disabled"] == [True, True, True, True]  # topbar, export, billing, search
     assert very_high["blurred"] == [True, True]  # KPI cards and table
     assert very_high["inner_blurred"] is False  # no double blur inside a blurred block
-    assert very_high["heading_blurred"] is False  # page titles stay readable
+    assert very_high["heading_blurred"] is True and very_high["count_blurred"] is True
     assert very_high["nav_disabled"] is False and very_high["held_events"] == 7
     assert very_high["watching"] is True
     assert ui["titles"]["export"] == "This action is not available right now."
+
+
+def test_harmless_controls_stay_usable_for_typing_and_mouse(ui):
+    very_high = ui["very_high"]
+    assert very_high["safe_disabled"] == [False, False, False, False]  # search, filter, page, sign out
+    assert very_high["safe_blurred"] == [False] * 8  # they and their boxes stay sharp
+    events = ui["events"]
+    for name in ("search_enter", "filter_change", "next_page", "sign_out"):
+        assert events[name] is False, name
 
 
 def test_very_high_holds_actions_but_keeps_navigation_and_telemetry(ui):
@@ -99,7 +108,7 @@ def test_very_high_holds_actions_but_keeps_navigation_and_telemetry(ui):
 
 
 def test_pages_rendered_later_are_locked_too(ui):
-    assert ui["new_page"] == {"table_blurred": True, "button_disabled": True}
+    assert ui["new_page"] == {"table_blurred": True, "button_disabled": True, "note_blurred": True}
 
 
 def test_low_gives_everything_back_as_it_was(ui):

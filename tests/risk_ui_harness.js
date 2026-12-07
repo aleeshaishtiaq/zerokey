@@ -74,18 +74,28 @@ const el = (parent, tag, options) => parent.appendChild(new FakeElement(tag, opt
 const body = new FakeElement('body');
 const sidebar = el(body, 'aside', { cls: 'sidebar', attrs: { id: 'sidebar' } });
 const navLink = el(sidebar, 'a', { attrs: { href: '#/customers' } });
-const topbar = el(body, 'header', { cls: 'topbar' });
-const quickNew = el(topbar, 'button', { cls: 'button quick-button', attrs: { id: 'quick-new' } });
 const main = el(body, 'main', { cls: 'main-area' });
-const kpis = el(main, 'div', { cls: 'kpi-grid' });
+const topbar = el(main, 'header', { cls: 'topbar' });
+const quickNew = el(topbar, 'button', { cls: 'button quick-button', attrs: { id: 'quick-new' } });
+const signOut = el(topbar, 'button', { attrs: { id: 'logout-button' } });
+const content = el(main, 'div', { cls: 'content-area', attrs: { id: 'main-content' } });
+const section = el(content, 'section', { cls: 'view-section' });
+const heading = el(section, 'h1');
+const kpis = el(section, 'div', { cls: 'kpi-grid' });
 const kpi = el(kpis, 'div', { cls: 'kpi' });  // inside a blurred block
-const table = el(main, 'table', { cls: 'data-table' });
+const toolbar = el(section, 'div', { cls: 'list-toolbar' });
+const searchLabel = el(toolbar, 'label', { cls: 'list-search' });
+const listSearch = el(searchLabel, 'input', { attrs: { 'data-list-search': '' } });
+const filter = el(toolbar, 'select', { attrs: { 'data-filter': 'status' } });
+const count = el(toolbar, 'span', { cls: 'list-count' });
+const tableWrap = el(section, 'div', { cls: 'table-wrap' });
+const table = el(tableWrap, 'table', { cls: 'data-table' });
 const person = el(table, 'a', { cls: 'person', attrs: { href: '#/customers/7' } });
-const exportCsv = el(main, 'button', { attrs: { 'data-zerokey-sensitive': '', title: 'Export CSV' } });
-const runBilling = el(main, 'button', { disabled: true });  // already disabled by the portal
-const search = el(main, 'input');
-const heading = el(main, 'h1');
-heading.style.filter = '';
+const pager = el(section, 'div', { cls: 'pager' });
+const nextPage = el(pager, 'button', { attrs: { 'data-page': 'next' } });
+const exportCsv = el(section, 'button', { attrs: { 'data-zerokey-sensitive': '', title: 'Export CSV' } });
+const runBilling = el(section, 'button', { disabled: true });  // already disabled by the portal
+const formField = el(section, 'input');
 
 const docListeners = new Map();
 const observers = [];
@@ -98,6 +108,7 @@ const document = {
   body,
   createElement: (tag) => new FakeElement(tag),
   querySelectorAll: (selector) => body.querySelectorAll(selector),
+  getElementById: (id) => body.querySelectorAll(`#${id}`)[0] ?? null,
   addEventListener: (type, fn, capture) => { docListeners.set(`${type}:${fn.name}:${capture}`, fn); },
   removeEventListener: (type, fn, capture) => { docListeners.delete(`${type}:${fn.name}:${capture}`); },
 };
@@ -110,8 +121,9 @@ vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'extension', 'risk.js'), 'utf8'), sandbox);
 
 const risk = sandbox.ZeroKeyRisk;
-const controls = [quickNew, exportCsv, runBilling, search];
-const blurBlocks = [kpis, table];
+const controls = [quickNew, exportCsv, runBilling, formField];
+const safe = [listSearch, filter, nextPage, signOut];
+const blurBlocks = [kpis, tableWrap];
 const blurred = (e) => e.style.filter === 'blur(6px)';
 const holders = () => [...docListeners.keys()].filter((k) => k.includes('holdEvent'));
 const fire = (type, target, extra = {}) => {
@@ -132,6 +144,9 @@ const snapshot = () => ({
   blurred: blurBlocks.map(blurred),
   inner_blurred: blurred(kpi),
   heading_blurred: blurred(heading),
+  count_blurred: blurred(count),
+  safe_disabled: safe.map((e) => e.disabled),
+  safe_blurred: safe.map(blurred).concat([searchLabel, toolbar, section, pager].map(blurred)),
   nav_disabled: Boolean(navLink.disabled),
   held_events: holders().length,
   watching: observers.some((o) => o.on),
@@ -152,17 +167,25 @@ risk.configure({ onBlocked: () => { blockedCalls += 1; } });
     blurred_click: fire('click', kpi),
     button_click: fire('click', exportCsv),
     submit: fire('submit', main),
-    enter_on_field: fire('keydown', search, { key: 'Enter' }),
-    typing_letter: fire('keydown', search, { key: 'a' }),
+    enter_on_field: fire('keydown', formField, { key: 'Enter' }),
+    typing_letter: fire('keydown', formField, { key: 'a' }),
+    search_enter: fire('keydown', listSearch, { key: 'Enter' }),
+    filter_change: fire('change', filter),
+    next_page: fire('click', nextPage),
+    sign_out: fire('click', signOut),
     copy_blurred: fire('copy', table),
     zerokey_dialog: fire('click', body.children.find((c) => c.attributes.id === 'zerokey-risk-root')),
   };
   // The user opens another page: the portal renders new content afterwards.
-  const newTable = el(main, 'table', { cls: 'doc-table' });
-  const newButton = el(main, 'button', { cls: 'button' });
+  const newTable = el(content, 'table', { cls: 'doc-table' });
+  const newButton = el(section, 'button', { cls: 'button' });
+  const newNote = el(content, 'p');
   observers.forEach((o) => o.on && o.callback([]));
   await Promise.resolve();
-  out.new_page = { table_blurred: blurred(newTable), button_disabled: newButton.disabled };
+  out.new_page = {
+    table_blurred: blurred(newTable), button_disabled: newButton.disabled,
+    note_blurred: blurred(newNote),
+  };
   risk.apply({ risk_state: 'LOW', confidence_genuine: 0.9 }, 's1'); out.back_to_low = snapshot();
   out.restored = {
     export_title: exportCsv.getAttribute('title'),
