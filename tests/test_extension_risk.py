@@ -72,20 +72,24 @@ def test_low_and_medium_leave_the_page_alone(ui):
 
 def test_high_removes_privileges_under_the_step_up_dialog(ui):
     assert ui["high"]["dialog"] is True and ui["high"]["removed"] is True
-    assert ui["high"]["disabled"] == [True, True, True, True]
+    assert ui["high"]["disabled"] == [True, True, True, False]  # search still takes typing
     assert ui["high"]["blurred"] == [True, True]
 
 
 def test_very_high_disables_every_control_and_blurs_the_data(ui):
     very_high = ui["very_high"]
     assert very_high["dialog"] is False  # silent, no step-up box
-    assert very_high["disabled"] == [True, True, True, True]  # topbar, export, billing, search
+    assert very_high["disabled"] == [True, True, True, False]  # topbar, export, billing; search types
     assert very_high["blurred"] == [True, True]  # KPI cards and table
     assert very_high["inner_blurred"] is False  # no double blur inside a blurred block
     assert very_high["heading_blurred"] is False  # page titles stay readable
     assert very_high["nav_disabled"] is False and very_high["held_events"] == 7
     assert very_high["watching"] is True
     assert ui["titles"]["export"] == "This action is not available right now."
+    parts = ui["very_high_parts"]
+    assert parts["feed_blurred"] is True  # dashboard payments, complaints, alerts
+    assert parts["package_blurred"] is False  # packages stay readable
+    assert parts["dropdown_disabled"] is True  # dropdown lists do not open
 
 
 def test_very_high_holds_actions_but_keeps_navigation_and_telemetry(ui):
@@ -100,6 +104,31 @@ def test_very_high_holds_actions_but_keeps_navigation_and_telemetry(ui):
 
 def test_pages_rendered_later_are_locked_too(ui):
     assert ui["new_page"] == {"table_blurred": True, "button_disabled": True}
+
+
+def test_popup_form_takes_input_and_closes_but_sends_nothing(ui):
+    popup = ui["popup_open"]
+    assert popup["fields"] == [False, False]  # name and notes take typing
+    assert popup["dropdown"] is True  # area dropdown stays disabled
+    assert popup["close"] == [False, False]  # X and Cancel still close it
+    assert popup["send"] == [True, True]  # Register / Save stay disabled
+    assert popup["marked_field"] is True  # a field marked sensitive stays locked
+    events = popup["events"]
+    for name in ("typing", "space_in_field", "click_field",
+                 "cancel_click", "cancel_icon_click", "close_click"):
+        assert events[name] is False, name
+    for name in ("choose_area", "register_click", "enter_in_field", "submit"):
+        assert events[name] is True, name
+    assert popup["page_still_locked"] == [True, True, False, True]
+
+
+def test_closed_popup_leaves_the_page_locked_as_before(ui):
+    closed = ui["popup_closed"]
+    assert closed["close"] == [True, True] and closed["send"] == [True, True]
+    assert closed["dropdown"] is True
+    assert closed["page_still_locked"] == [True, True, False, True]  # search still types
+    assert ui["popup_reopened"]["close"] == [False, False]
+    assert ui["popup_reopened"]["send"] == [True, True]
 
 
 def test_low_gives_everything_back_as_it_was(ui):
@@ -142,6 +171,8 @@ def test_cancel_keeps_the_page_locked_without_ending_the_session(ui):
     assert ui["chip_reopens"] == {"open": True, "chip": "ZeroKey risk: HIGH | 25% like you"}
     # After LOW, a new HIGH asks for the code again.
     assert ui["new_high_after_low"] is True
+    # After Cancel, the same risk leaves the dialog closed; a higher risk asks again.
+    assert ui["risk_rose"] == {"same_risk_open": False, "higher_risk_open": True}
 
 
 def test_critical_blocks_the_page_for_good(ui):
