@@ -1,4 +1,163 @@
-# Model results — training data v9 (final)
+# Model results — training data v11 (live models in use)
+
+The risk engine scores live sessions with the **v11** models (uploaded to the
+API from `data/processed/models/api/v11`). This page gives the v11 results
+first; the earlier v9 run (UB dataset, one-class vs binary comparison, BERT)
+follows below and is unchanged.
+
+## 1. Data v11
+
+Live data of three members (L01 Areeba, L02 Aleesha, L03 Azka), export of
+6 Dec 2026 (`telemetry_live_2026-12-06_final.csv`), windows from 28 Nov on,
+v2 features required. Report: `data/processed/training/data_quality_report.json`.
+
+| Split rule | Member |
+|---|---|
+| Train / calibration = sessions before the test start, 75% / 25% inside each session (time order); test = every window from **1 Dec 12:00 (PKT)** on | L01 |
+| Same, but test from **3 Dec 00:00** | L02 |
+| Inside each session (time order): 60% train / 20% calibration / 20% test | L03 |
+
+| Modality | L01 train / cal / test | L02 | L03 | All |
+|---|---|---|---|---|
+| Keyboard | 570 / 187 / 277 | 692 / 224 / 270 | 479 / 153 / 144 | 1,741 / 564 / 691 |
+| Mouse | 549 / 175 / 201 | 747 / 242 / 171 | 346 / 74 / 140 | 1,642 / 491 / 512 |
+
+Changes since v9: three more days of data (L02 gets a new-day test from
+3 Dec; L03, who had too few windows for a later test day, is split inside
+each session), and the final choice is a Random Forest for both modalities
+(see section 3).
+
+Note for the team: the options that set a test start per member and the
+in-session split for one member are not yet in `develop`
+(`prepare_training_windows.py` there has only `--live-test-from` for all
+members), so the exact command for v11 can be written here once that code is
+merged.
+
+## 2. Final models v11 (1-minute decisions)
+
+| Modality | Model | Features | Cal EER | **Test EER** | AUC | FAR / FRR at t_eer | FAR / FRR at t_far5 | Test coverage |
+|---|---|---|---|---|---|---|---|---|
+| Keyboard | Random Forest (300 trees) | all15 | 0.221 | **0.061** | 0.980 | 0.12 / 0.04 | 0.04 / 0.15 | 100% of minutes with typing |
+| Mouse (≥ 3 strokes) | Random Forest (300 trees) | mouse15 | 0.160 | **0.241** | 0.816 | 0.17 / 0.30 | 0.06 / 0.40 | 58% of minutes |
+
+Means over the three members (`data/processed/models/final/v11/live/summary_*.json`).
+Scoring time: about 44 ms per window on a laptop CPU.
+
+Commands (repo root), after the v11 training windows are prepared:
+
+```
+python -m src.training.run_grid --source live --modality keyboard --models ocsvm iforest autoencoder rf mlp
+python -m src.training.run_grid --source live --modality mouse --models ocsvm iforest autoencoder rf mlp --min-strokes 0 2 3
+python -m src.training.finalize --source live --modality keyboard --feature-set all15 --model rf --data-version v11 --output-root data/processed/models/final/v11
+python -m src.training.finalize --source live --modality mouse --feature-set mouse15 --model rf --min-strokes 3 --data-version v11 --output-root data/processed/models/final/v11
+python -m src.risk.forest_export --models data/processed/models/final/v11/live --output data/processed/models/api/v11
+python -m src.risk.upload_models --models data/processed/models/api/v11
+```
+
+Grids: `data/processed/models/grid/v11/` (gitignored).
+
+## 3. Model comparison v11 (time split, 1-minute decisions, best by calibration)
+
+### Live keyboard
+
+| Features | Model | Train EER | Cal EER | Test EER | Unseen | AUC | FRR at FAR 5% |
+|---|---|---|---|---|---|---|---|
+| abs10 | MLP classifier | 0.158 | 0.220 | 0.090 | 0.145 | 0.950 | 0.30 |
+| **all15** | **Random Forest** | 0.094 | 0.221 | **0.061** | 0.068 | 0.980 | 0.15 |
+| abs10 | Isolation Forest | 0.212 | 0.221 | 0.205 | - | 0.858 | 0.36 |
+| all15 | MLP classifier | 0.156 | 0.224 | 0.084 | 0.101 | 0.965 | 0.25 |
+| all21 | Random Forest | 0.109 | 0.230 | 0.051 | 0.062 | 0.986 | 0.14 |
+| abs10_v2 | One-Class SVM | 0.197 | 0.239 | 0.225 | - | 0.824 | 0.51 |
+| abs10 | One-Class SVM | 0.217 | 0.243 | 0.240 | - | 0.809 | 0.55 |
+
+### Live mouse
+
+| Features | Min strokes | Model | Train EER | Cal EER | Test EER | Unseen | AUC | FRR at FAR 5% |
+|---|---|---|---|---|---|---|---|---|
+| mouse15 | 3 | MLP classifier | 0.118 | 0.146 | 0.205 | 0.288 | 0.842 | 0.40 |
+| **mouse15** | **3** | **Random Forest** | 0.016 | 0.160 | **0.241** | 0.314 | 0.816 | 0.40 |
+| mouse15 | 2 | Random Forest | 0.019 | 0.171 | 0.230 | 0.295 | 0.813 | 0.46 |
+| mouse27 | 3 | Random Forest | 0.010 | 0.201 | 0.260 | 0.364 | 0.782 | 0.45 |
+| mouse5 | 3 | Random Forest | 0.041 | 0.182 | 0.391 | 0.498 | 0.628 | 0.66 |
+
+**Why Random Forest although MLP is level or slightly lower on
+calibration:** the API runs on Vercel, where scikit-learn does not fit, so
+the risk engine scores exported Random Forests in plain Python
+(`src/risk/forest_export.py`, `forest_scorer.py`). On keyboard the two are
+level on calibration (0.220 vs 0.221) and Random Forest is clearly better on
+test; on mouse MLP is 0.014 lower on calibration, a gap within the noise of
+three users. One-class models stay clearly behind, as in v9.
+
+Random split (70/15/15, supervisor's request), v11: keyboard Random Forest
+all15 test EER 0.101 (Isolation Forest abs10 0.222); mouse Random Forest
+mouse15 ≥ 3 strokes 0.100.
+
+## 4. Per member (v11 final models)
+
+| Member | Modality | Train windows | Cal EER | Test EER | AUC | FAR / FRR at t_eer | Trained against |
+|---|---|---|---|---|---|---|---|
+| L01 | keyboard | 570 | 0.200 | 0.015 | 0.991 | 0.00 / 0.06 | L03 |
+| L01 | mouse | 391 | 0.100 | 0.100 | 0.971 | 0.02 / 0.17 | L03 |
+| L02 | keyboard | 692 | 0.407 | 0.115 | 0.963 | 0.30 / 0.02 | L01 |
+| L02 | mouse | 527 | 0.079 | 0.087 | 0.970 | 0.12 / 0.01 | L01 |
+| L03 | keyboard | 479 | 0.055 | 0.052 | 0.986 | 0.07 / 0.04 | L02 |
+| L03 | mouse | 138 | 0.301 | 0.536 | 0.509 | 0.37 / 0.71 | L02 |
+
+(Mouse train windows are those with at least 3 strokes. "Trained against" =
+the member whose windows were the negatives; the third member is the unseen
+impostor.) L03's mouse model is still weak (138 windows, test EER 0.54),
+but its calibration EER (0.30) is under the 0.35 cut-off of the risk agent
+(`max_model_eer` in `src/risk/agent.py`), so **the risk engine does use it**:
+L03's minutes without typing may give false alarms. Either collect more L03
+mouse data or raise the bar for this model. L02's keyboard model is weak on calibration (0.41)
+but much better on the new test day (0.12).
+
+## 5. Thresholds (v11)
+
+All from calibration decisions only (higher score = less like the user),
+saved in each `model_card.json` and in the exported API models:
+
+- `t_eer`: FAR = FRR on calibration.
+- `t_far5`: at most 5% of impostor calibration decisions accepted.
+- `t_strict`: 99th percentile of the user's genuine calibration decisions
+  (never below `t_eer`); 2 decisions in a row above it → HIGH (step-up).
+- `t_very_high` (new since v9): median impostor calibration decision, never
+  below `t_strict`; 3 decisions in a row above it → VERY_HIGH (loss of
+  privileges).
+
+| Member | Modality | t_eer | t_strict | t_very_high |
+|---|---|---|---|---|
+| L01 | keyboard | 0.240 | 0.610 | 0.671 |
+| L01 | mouse | 0.382 | 0.531 | 0.657 |
+| L02 | keyboard | 0.239 | 0.654 | 0.654 |
+| L02 | mouse | 0.454 | 0.590 | 0.818 |
+| L03 | keyboard | 0.552 | 0.784 | 0.876 |
+| L03 | mouse | 0.418 | 0.514 | 0.548 |
+
+The status chip shows `confidence_genuine` = 1 − decision ("% like you"), so
+for L01 keyboard HIGH starts below 39% and VERY_HIGH below 33%.
+
+**Decision rule.** Training and these thresholds use the **mean** of 4
+windows; since 7 Dec the live risk agent uses the **median** of the last 4
+windows, so that one abrupt window cannot raise the risk alone. The median
+of four is the mean of the middle two, so for steady behaviour the two are
+close; the replay check (`python -m src.risk.replay --models
+data/processed/models/api/v11`) should be run again to confirm how many
+impostor and genuine sessions reach HIGH with the median.
+
+## 6. Limitations (v11)
+
+- Three live users; each "unseen impostor" result rests on one person.
+- Test periods differ per member (new day for L01 and L02, inside the same
+  sessions for L03), so L03's test numbers are more optimistic.
+- Mouse is weaker than keyboard and covers only 58% of minutes; L03's mouse
+  model is weak but in use (see section 4).
+- Binary models need other users' feature windows and must be retrained when
+  users join or leave.
+
+---
+
+# Earlier results: training data v9
 
 Final training run on training data v9: live data of three members (L01
 Areeba, L02 Aleesha, L03 Azka) from extension 1.6.x, 28 Nov – 2 Dec 2026, and
