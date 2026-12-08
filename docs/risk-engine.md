@@ -13,8 +13,11 @@ Model results: `docs/model-results.md`.
      (`clean_keyboard` / `clean_mouse`);
    - keyboard model when the window has typing, mouse model when it has at
      least 3 strokes, otherwise the window is skipped;
-   - decision = mean of the last 4 window scores of that modality in the
-     session (one minute); higher = less like the user.
+   - decision = median of the last 4 window scores of that modality in the
+     session (one minute); higher = less like the user. The median keeps one
+     abrupt window (a burst of fast typing, a jerky mouse move) from raising
+     the risk on its own; it rises only when most of the last minute looks
+     unlike the user.
 3. The risk agent (`src/risk/agent.py`) maps the decision with the user's own
    thresholds (from validation data) to a state and an action:
 
@@ -22,12 +25,12 @@ Model results: `docs/model-results.md`.
 |---|---|---|
 | LOW | decision <= `t_eer` | CONTINUE (green status chip) |
 | MEDIUM | above `t_eer`, or one decision above `t_strict` | MONITOR (amber chip) |
-| HIGH | 2 decisions in a row above `t_strict` | STEP_UP ("Verify it's you": 6-digit authenticator code) |
-| VERY_HIGH | 3 in a row above `t_very_high` | LOSS_OF_PRIVILEGES: every `data-zerokey-sensitive` control is disabled and blurred silently, the rest of the page stays readable |
-| CRITICAL | step-up cancelled, 5 wrong codes, another account, or a honeypot was touched | SOFT_BLOCK: "Session ended" notice, the page no longer accepts input, collection stops; **the account is locked** (see "Account lock") |
+| HIGH | 2 decisions in a row above `t_strict` | STEP_UP ("Verify it's you": 6-digit authenticator code); the page is locked under the dialog at the same time (see "Page lock") |
+| VERY_HIGH | 3 in a row above `t_very_high` | LOSS_OF_PRIVILEGES: no dialog, the page stays locked (see "Page lock") |
+| CRITICAL | 5 wrong codes, another account, or a honeypot was touched | SOFT_BLOCK: "Session ended" notice, the page no longer accepts input, collection stops; **the account is locked** (see "Account lock") |
 
-   A passed step-up sets the session back to LOW. A model whose validation EER
-   is above 0.35 is not used (today: L03 mouse). The Shadow Environment for
+   A passed step-up sets the session back to LOW and unlocks the page. A model whose validation EER
+   is above 0.35 is not used (v9: L03 mouse; with v11 every model is under the cut-off, see `docs/model-results.md`). The Shadow Environment for
    CRITICAL is FYP-2.
 4. The response of `POST /api/telemetry` carries `risk` (state, action,
    `confidence_genuine` = how much the last minute looks like the user). The
@@ -50,7 +53,7 @@ the same step-up would call the company's MFA (Okta, Entra or Auth0 MFA).
 | 4th wrong code in a step-up | stays HIGH, the box warns "Last try: another wrong code ends this session." |
 | 5 wrong codes in one step-up | CRITICAL |
 | 10 wrong codes for one account within an hour (all sessions together) | CRITICAL; every step-up of that account fails until the hour is over (stops an attacker from opening new sessions for new tries) |
-| Cancel (no code sent) | CRITICAL |
+| Cancel in the extension | the dialog closes, nothing is sent to the API, the session goes on; the page stays locked and the status chip reads "Click to verify" to open the dialog again (see "Page lock") |
 | a different account than the session owner | CRITICAL |
 | code already used (same or older 30-second step) | counts as a wrong code |
 | member not enrolled / key missing | 409 / 503, the session does not change |
@@ -108,24 +111,78 @@ server (table `risk_account_locks`):
   `python -m src.risk.unlock_account --user "<id>"` (`--list` shows them),
   after checking with the member.
 
+## Page lock (HIGH and VERY_HIGH)
+
+The step-up dialog alone did not protect the page: an attacker can close or
+ignore it, and VERY_HIGH comes only later. So the extension
+(`extension/risk.js`) locks the page as soon as the risk is HIGH, under the
+dialog, and keeps it locked at VERY_HIGH and CRITICAL:
+
+- **Blurred:** the data on every page: tables, KPI cards, summary and stat
+  strips, people and profile cards, feeds, timelines, detail grids, the
+  customer panel (`#cp-panel`), search result groups and
+  `data-zerokey-sensitive` controls. Page headings, sidebar and top bar stay
+  readable.
+- **Disabled:** every button, dropdown, checkbox and `role="button"` element
+  (Export, Run billing, New, Save, Sign out, paging, ...).
+- **Still usable, so typing and mouse use can still be measured and the risk
+  can fall again:**
+  - text fields (`textarea` and text, search, email, tel, number, url and
+    password inputs) take typing, but Enter is held, so no form is sent;
+  - an open pop-up form (new complaint, new connection, ...) can be closed
+    with its Cancel / close (X) button; every other button in it stays
+    disabled;
+  - sidebar navigation.
+- **Held:** clicks on action links (customer profile links, search results,
+  `a.button`, links that open a new tab), clicks on blurred data, form
+  submits, Enter in a field, and copying blurred data.
+- **New content:** the portal renders pages, lists and pop-ups after the risk
+  arrives, so a `MutationObserver` (new elements and the `open` attribute of
+  pop-ups) locks each new page as soon as it appears.
+- **Cancel** in the step-up dialog only closes the dialog: the session goes
+  on and the page stays locked. The status chip reads "ZeroKey risk: HIGH |
+  ..% like you | Click to verify"; clicking it opens the dialog. The dialog
+  also comes back by itself if the risk rises further after Cancel (the "%
+  like you" falls below its value at Cancel), and at the next HIGH after LOW
+  or MEDIUM.
+- **Unlock:** the right code, or the risk falling back to LOW or MEDIUM,
+  gives the page back exactly as it was (controls the portal had disabled,
+  such as Run billing for some roles, stay disabled; titles come back).
+
+| Risk | Dialog | Page |
+|---|---|---|
+| LOW / MEDIUM | none | normal |
+| HIGH | "Verify it's you" (until Cancel) | locked |
+| HIGH after Cancel | none, chip "Click to verify" (comes back if the risk rises) | locked |
+| VERY_HIGH | none | locked |
+| CRITICAL | "Session ended" | locked, no input at all |
+
 ## Portal contract
 
-Every control that should stop working under LOSS_OF_PRIVILEGES (submit,
-delete, export, transfer, ...) carries the attribute `data-zerokey-sensitive`:
+The page lock needs no markup in most of the portal: it works on ordinary
+buttons, form fields and the data blocks listed above. Two things still
+matter:
 
-```html
-<button type="submit" data-zerokey-sensitive>Transfer</button>
-```
+- `data-zerokey-sensitive` on controls that must never work while locked,
+  wherever they are (submit, delete, export, transfer, ...):
 
-The portal layout can change freely as long as these controls keep the
-attribute and the portal address stays the same.
+  ```html
+  <button type="submit" data-zerokey-sensitive>Transfer</button>
+  ```
+
+- a pop-up's close button keeps `data-dialog-close`, the class
+  `dialog-close`, `aria-label="Close"` or the text Cancel / Close, so it can
+  still be closed while the page is locked.
+
+The portal layout can change freely as long as these stay and the portal
+address stays the same.
 
 ## API endpoints
 
 | Endpoint | Use |
 |---|---|
 | `POST /api/telemetry` | as before; adds `risk` for users with models |
-| `POST /api/risk/step-up` | `{session_id, code}` (6 digits; no code = cancel), see above |
+| `POST /api/risk/step-up` | `{session_id, code}` (6 digits), see above; without a code the API still ends the session (CRITICAL), but the extension no longer sends that on Cancel |
 | `POST /api/risk/honeypot` | `{session_id}` -> CRITICAL |
 | `GET /api/risk/session/{session_id}` | current state of one session |
 | `GET /api/risk/sessions?limit=20` | latest sessions (dashboard) |
@@ -153,6 +210,8 @@ upload.
   1 Dec test sessions offline: L01's own sessions never reach HIGH; other
   members on L01's account reach HIGH after 6-13 windows (1.5-3 minutes) in
   9 of 10 sessions.
-- Tests: `tests/test_risk_agent.py`, `test_risk_export.py`, `test_risk_api.py`,
-  `test_extension_risk.py`, `test_totp.py` (RFC 6238 test vectors, one-time
-  use, lockout, enrolment script).
+- Tests: `tests/test_risk_agent.py`, `test_risk_agent_spikes.py` (one abrupt
+  window does not raise the risk), `test_risk_export.py`, `test_risk_api.py`,
+  `test_extension_risk.py` (page lock, text fields and pop-up close, new
+  pages, Cancel, unlock), `test_totp.py` (RFC 6238 test vectors, one-time use, lockout,
+  enrolment script).
