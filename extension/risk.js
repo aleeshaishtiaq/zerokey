@@ -8,12 +8,18 @@
 //                                  are removed under the dialog at the same time
 //                                  (see VERY_HIGH). Cancel only closes the dialog:
 //                                  the page stays locked and the status chip
-//                                  opens the dialog again.
-//   VERY_HIGH  LOSS_OF_PRIVILEGES  every button and form field of the portal is
+//                                  opens the dialog again. If the risk rises
+//                                  further after Cancel, the dialog comes back.
+//   VERY_HIGH  LOSS_OF_PRIVILEGES  every button and dropdown of the portal is
 //                                  disabled and the data on every page (tables,
 //                                  figures, customer details) is blurred; the
 //                                  sidebar still changes pages, but each new page
-//                                  is locked the same way as soon as it renders
+//                                  is locked the same way as soon as it renders.
+//                                  Text fields still take typing (nothing is
+//                                  sent); dropdowns stay disabled. A pop-up form
+//                                  (new complaint, new connection, ...) can still
+//                                  be closed with Cancel / close (X); every other
+//                                  button in it stays disabled
 //   CRITICAL   SOFT_BLOCK          session ended: the page no longer accepts
 //                                  input and collection stops (report UC-08)
 //
@@ -30,9 +36,14 @@
   const DATA_SELECTOR = [
     'table', '.data-table', '.doc-table', '.table-wrap',
     '.kpi-grid', '.kpi', '.summary-strip', '.stat-strip', '.hero-stats',
-    '.person', '.profile-card', '.profile-head', '.profile-id', '.package-card',
+    '.person', '.profile-card', '.profile-head', '.profile-id', '.feed',
     '.timeline', '.doc-amount', '[data-zerokey-sensitive]',
   ].join(', ');
+  // While privileges are removed, text fields still take typing (nothing is
+  // sent) and pop-up forms can still be closed. Dropdowns stay disabled.
+  const POPUP_SELECTOR = 'dialog[open], [role="dialog"], [aria-modal="true"]';
+  const CLOSE_SELECTOR = '[data-dialog-close], .dialog-close, [aria-label="Close"]';
+  const TEXT_INPUT_TYPES = ['', 'text', 'search', 'email', 'tel', 'number', 'url', 'password'];
   const ROOT_ID = 'zerokey-risk-root';
   const LOCKED = 'data-zerokey-locked';
   const BLURRED = 'data-zerokey-blurred';
@@ -52,6 +63,7 @@
   let lockQueued = false;
   let stepUpRunning = false;
   let stepUpDismissed = false;  // Cancel pressed: no dialog until the chip is clicked
+  let dismissedConfidence = null;  // ... or until the risk rises above this point
   let current = { state: 'LOW', sessionId: null };
   let options = { requestStepUp: null, onBlocked: null };
 
@@ -123,8 +135,25 @@
     return Boolean(element.closest(`#${ROOT_ID}`));
   }
 
+  // A text field (anywhere), or a Cancel / close button of an open pop-up.
+  function stillUsable(element) {
+    if (isZeroKey(element) || element.hasAttribute('data-zerokey-sensitive')) {
+      return false;
+    }
+    const tag = element.tagName.toLowerCase();
+    if (tag === 'textarea') {
+      return true;
+    }
+    if (tag === 'input') {
+      return TEXT_INPUT_TYPES.includes((element.getAttribute('type') || '').toLowerCase());
+    }
+    return tag === 'button' && Boolean(element.closest(POPUP_SELECTOR))
+      && (element.matches(CLOSE_SELECTOR)
+        || /^(cancel|close)$/i.test((element.textContent || '').trim()));
+  }
+
   function lockControl(element) {
-    if (element.hasAttribute(LOCKED) || isZeroKey(element)) {
+    if (element.hasAttribute(LOCKED) || isZeroKey(element) || stillUsable(element)) {
       return;
     }
     element.setAttribute(LOCKED, element.disabled ? 'was-disabled' : 'yes');
@@ -168,6 +197,13 @@
     if (!privilegesRemoved) {
       return;
     }
+    // A pop-up that opened on an already locked page gets Cancel / X back;
+    // once it closes, they are locked again like the rest of the page.
+    document.querySelectorAll(`[${LOCKED}]`).forEach((element) => {
+      if (stillUsable(element)) {
+        unlockControl(element);
+      }
+    });
     document.querySelectorAll(CONTROL_SELECTOR).forEach(lockControl);
     document.querySelectorAll(DATA_SELECTOR).forEach(blurData);
   }
@@ -184,7 +220,9 @@
   function watchPage(on) {
     if (on && !observer && typeof MutationObserver === 'function' && document.body) {
       observer = new MutationObserver(queueLock);
-      observer.observe(document.body, { childList: true, subtree: true });
+      observer.observe(document.body, {
+        childList: true, subtree: true, attributes: true, attributeFilter: ['open'],
+      });
     } else if (!on && observer) {
       observer.disconnect();
       observer = null;
@@ -193,10 +231,18 @@
 
   // Disabled buttons send no clicks; this also holds links that start an
   // action, clicks on blurred data, form submits, Enter on controls and
-  // copying of blurred data. ZeroKey's own dialog is never held.
+  // copying of blurred data. ZeroKey's own dialog is never held, and neither
+  // is typing in a text field or closing a pop-up (Enter in a field is held,
+  // so no form is sent).
   function holdEvent(event) {
     const target = event.target instanceof Element ? event.target : null;
     if (!target || isZeroKey(target)) {
+      return;
+    }
+    const control = target.closest(CONTROL_SELECTOR);
+    if (event.type !== 'submit' && control && stillUsable(control)
+        && !(event.type === 'keydown' && event.key === 'Enter'
+          && control.tagName.toLowerCase() === 'input')) {
       return;
     }
     let held;
@@ -314,6 +360,7 @@
         return;
       }
       stepUpDismissed = true;
+      dismissedConfidence = current.confidence ?? null;
       closeDialog();
       showChip(current.state, current.confidence);
     });
@@ -369,6 +416,12 @@
         // Privileges go at once, under the step-up dialog, so closing or
         // ignoring the dialog does not give the page back.
         setPrivilegesRemoved(true);
+        // Cancelled earlier, but the risk has risen since: ask again.
+        if (stepUpDismissed && typeof dismissedConfidence === 'number'
+            && typeof risk.confidence_genuine === 'number'
+            && risk.confidence_genuine < dismissedConfidence) {
+          stepUpDismissed = false;
+        }
         if (!stepUpDismissed) {
           showStepUpDialog();
         }

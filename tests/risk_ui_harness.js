@@ -84,6 +84,9 @@ const person = el(table, 'a', { cls: 'person', attrs: { href: '#/customers/7' } 
 const exportCsv = el(main, 'button', { attrs: { 'data-zerokey-sensitive': '', title: 'Export CSV' } });
 const runBilling = el(main, 'button', { disabled: true });  // already disabled by the portal
 const search = el(main, 'input');
+const statusFilter = el(main, 'select');
+const feed = el(main, 'ul', { cls: 'feed' });  // dashboard: payments, complaints, alerts
+const packageCard = el(main, 'article', { cls: 'package-card' });
 const heading = el(main, 'h1');
 heading.style.filter = '';
 
@@ -145,6 +148,10 @@ risk.configure({ onBlocked: () => { blockedCalls += 1; } });
   risk.apply({ risk_state: 'MEDIUM', confidence_genuine: 0.5 }, 's1'); out.medium = snapshot();
   risk.apply({ risk_state: 'HIGH', confidence_genuine: 0.3 }, 's1'); out.high = snapshot();
   risk.apply({ risk_state: 'VERY_HIGH', confidence_genuine: 0.1 }, 's1'); out.very_high = snapshot();
+  out.very_high_parts = {
+    feed_blurred: blurred(feed), package_blurred: blurred(packageCard),
+    dropdown_disabled: statusFilter.disabled,
+  };
   out.titles = { export: exportCsv.getAttribute('title'), quick: quickNew.getAttribute('title') };
   out.events = {
     nav_click: fire('click', navLink),
@@ -163,6 +170,55 @@ risk.configure({ onBlocked: () => { blockedCalls += 1; } });
   observers.forEach((o) => o.on && o.callback([]));
   await Promise.resolve();
   out.new_page = { table_blurred: blurred(newTable), button_disabled: newButton.disabled };
+  // A pop-up form (new complaint / new connection) opens on the locked page.
+  const popup = el(body, 'dialog', { cls: 'app-dialog', attrs: { open: '' } });
+  const closeX = el(popup, 'button', { cls: 'dialog-close', attrs: { 'data-dialog-close': '', 'aria-label': 'Close' } });
+  const nameField = el(popup, 'input', { attrs: { id: 'f-name' } });
+  const areaField = el(popup, 'select');
+  const notesField = el(popup, 'textarea');
+  const markedField = el(popup, 'input', { attrs: { 'data-zerokey-sensitive': '' } });
+  const cancel = el(popup, 'button', { cls: 'button button-ghost', attrs: { 'data-dialog-close': '' } });
+  const register = el(popup, 'button', { cls: 'button button-primary', attrs: { type: 'submit' } });
+  const saveInput = el(popup, 'input', { attrs: { type: 'submit' } });
+  const icon = el(cancel, 'span', { cls: 'icon' });
+  const popupControls = () => ({
+    fields: [nameField, notesField].map((e) => e.disabled),
+    dropdown: areaField.disabled,
+    marked_field: markedField.disabled,
+    close: [closeX, cancel].map((e) => e.disabled),
+    send: [register, saveInput].map((e) => e.disabled),
+  });
+  const rerender = async () => { observers.forEach((o) => o.on && o.callback([])); await Promise.resolve(); };
+  await rerender();
+  out.popup_open = {
+    ...popupControls(),
+    events: {
+      typing: fire('keydown', nameField, { key: 'a' }),
+      space_in_field: fire('keydown', notesField, { key: ' ' }),
+      click_field: fire('click', nameField),
+      choose_area: fire('change', areaField),
+      cancel_click: fire('click', cancel),
+      cancel_icon_click: fire('click', icon),
+      close_click: fire('click', closeX),
+      register_click: fire('click', register),
+      enter_in_field: fire('keydown', nameField, { key: 'Enter' }),
+      submit: fire('submit', popup),
+    },
+    page_still_locked: [quickNew.disabled, exportCsv.disabled, search.disabled, blurred(table)],
+  };
+  // Cancel / X closes it: the page is locked exactly as before.
+  popup.removeAttribute('open');
+  await rerender();
+  out.popup_closed = {
+    ...popupControls(),
+    page_still_locked: [quickNew.disabled, exportCsv.disabled, search.disabled, blurred(table)],
+  };
+  // Opening it again gives the fields back without a new render.
+  popup.setAttribute('open', '');
+  await rerender();
+  out.popup_reopened = popupControls();
+  popup.removeAttribute('open');
+  await rerender();
   risk.apply({ risk_state: 'LOW', confidence_genuine: 0.9 }, 's1'); out.back_to_low = snapshot();
   out.restored = {
     export_title: exportCsv.getAttribute('title'),
@@ -227,6 +283,12 @@ risk.configure({ onBlocked: () => { blockedCalls += 1; } });
   risk.apply({ risk_state: 'LOW', confidence_genuine: 0.9 }, 's3');
   risk.apply({ risk_state: 'HIGH', confidence_genuine: 0.2 }, 's3');
   out.new_high_after_low = Boolean(box());
+  part('.cancel').listeners.click();
+  // After Cancel, a HIGH window with a higher risk brings the dialog back.
+  risk.apply({ risk_state: 'HIGH', confidence_genuine: 0.2 }, 's3');
+  const sameRisk = Boolean(box());
+  risk.apply({ risk_state: 'HIGH', confidence_genuine: 0.12 }, 's3');
+  out.risk_rose = { same_risk_open: sameRisk, higher_risk_open: Boolean(box()) };
   part('.cancel').listeners.click();
   out.requests = requests;
   risk.apply({ risk_state: 'CRITICAL' }, 's1'); out.critical = snapshot();
