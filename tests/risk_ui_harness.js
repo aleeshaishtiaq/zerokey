@@ -87,6 +87,11 @@ const search = el(main, 'input');
 const statusFilter = el(main, 'select');
 const feed = el(main, 'ul', { cls: 'feed' });  // dashboard: payments, complaints, alerts
 const packageCard = el(main, 'article', { cls: 'package-card' });
+const searchGroup = el(topbar, 'div', { cls: 'search-group' });  // search suggestions
+const searchHit = el(searchGroup, 'a', { cls: 'search-hit', attrs: { href: '#/customers/242' } });
+const seeAll = el(topbar, 'a', { cls: 'search-all', attrs: { href: '#/search?q=ar' } });
+const profilePanel = el(main, 'div', { cls: 'panel tab-panel', attrs: { id: 'cp-panel' } });
+const details = el(main, 'dl', { cls: 'detail-grid' });  // customer details elsewhere
 const heading = el(main, 'h1');
 heading.style.filter = '';
 
@@ -151,6 +156,10 @@ risk.configure({ onBlocked: () => { blockedCalls += 1; } });
   out.very_high_parts = {
     feed_blurred: blurred(feed), package_blurred: blurred(packageCard),
     dropdown_disabled: statusFilter.disabled,
+    customer_hidden: [searchGroup, profilePanel, details].map(blurred),
+    open_result: [fire('click', searchHit), fire('keydown', searchHit, { key: 'Enter' }),
+      fire('click', seeAll)],
+    search_typing: fire('keydown', search, { key: 'a' }),
   };
   out.titles = { export: exportCsv.getAttribute('title'), quick: quickNew.getAttribute('title') };
   out.events = {

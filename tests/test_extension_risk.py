@@ -90,6 +90,10 @@ def test_very_high_disables_every_control_and_blurs_the_data(ui):
     assert parts["feed_blurred"] is True  # dashboard payments, complaints, alerts
     assert parts["package_blurred"] is False  # packages stay readable
     assert parts["dropdown_disabled"] is True  # dropdown lists do not open
+    # Search still types, but no customer data shows and no result opens.
+    assert parts["search_typing"] is False
+    assert parts["customer_hidden"] == [True, True, True]  # suggestions, profile, details
+    assert parts["open_result"] == [True, True, True]
 
 
 def test_very_high_holds_actions_but_keeps_navigation_and_telemetry(ui):

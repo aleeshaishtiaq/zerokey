@@ -31,13 +31,17 @@
     'button', 'input', 'select', 'textarea', '[role="button"]', '[data-zerokey-sensitive]',
   ].join(', ');
   // Links that start an action or open a record; clicks on them are held.
-  const ACTION_LINK_SELECTOR = 'a.button, a.row-action, a.person, a.mono-link, a[target="_blank"]';
+  const ACTION_LINK_SELECTOR = [
+    'a.button', 'a.row-action', 'a.person', 'a.mono-link', 'a[target="_blank"]',
+    'a.search-hit', 'a.search-all',  // search still types, but results do not open
+  ].join(', ');
   // Data that is blurred on every page.
   const DATA_SELECTOR = [
     'table', '.data-table', '.doc-table', '.table-wrap',
     '.kpi-grid', '.kpi', '.summary-strip', '.stat-strip', '.hero-stats',
     '.person', '.profile-card', '.profile-head', '.profile-id', '.feed',
-    '.timeline', '.doc-amount', '[data-zerokey-sensitive]',
+    '.timeline', '.doc-amount', '.detail-grid', '#cp-panel', '.search-group',
+    '[data-zerokey-sensitive]',
   ].join(', ');
   // While privileges are removed, text fields still take typing (nothing is
   // sent) and pop-up forms can still be closed. Dropdowns stay disabled.
